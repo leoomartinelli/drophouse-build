@@ -6,13 +6,14 @@ O jeito de trabalhar está no [CONTRIBUTING.md](https://github.com/HOUSE-DE-CRIA
 
 ## Visão geral do projeto
 
-O LightHouse é o Lightroom da House: descarrega as fotos do cartão SD, organiza por Servir, edita e envia ao Google Drive.
+O DropHouse descarrega as fotos do cartão SD, organiza por Servir, edita e envia ao Google Drive.
 
 É pra equipe de fotografia do Ministério. Os projetos da House são:
 
 - PreHouse é o Premiere da House.
 - PhotoHouse é o Photoshop da House.
 - LightHouse é o Lightroom da House.
+- DropHouse é o descarregador de fotos da House.
 - HOUSE-ROOM é o site central da House.
 - House Academy é a plataforma de cursos da House.
 
