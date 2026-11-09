@@ -149,13 +149,20 @@ def _montar_servir(dados, base):
     vols = [v.strip() for v in dados.get("voluntarios", []) if v and v.strip()]
     if not vols:
         erro("Por favor, adicione pelo menos um voluntário!")
+    pastas = [p.strip() for p in dados.get("pastas_predefinidas", []) if p.strip()]
     drives = [d for d in dados.get("drive_folders", []) if d.get("link")]
     for d in drives:
         d["nome"] = d.get("nome") or "Pasta do Google Drive"
+        if d.get("auto"):
+            d.pop("categorias", None)
+        elif isinstance(d.get("categorias"), list):     # categorias que vao para esta pasta do Drive
+            d["categorias"] = [c for c in pastas if c in {str(x).strip() for x in d["categorias"]}]
+        else:
+            d.pop("categorias", None)                    # sem lista: todas as categorias (como antes)
     local = (dados.get("local_path") or "").strip()
     base.update({
         "nome": nome, "voluntarios": vols,
-        "pastas_predefinidas": [p.strip() for p in dados.get("pastas_predefinidas", []) if p.strip()],
+        "pastas_predefinidas": pastas,
         "drive_link": drives[0]["link"] if drives else "", "drive_nome": drives[0]["nome"] if drives else "",
         "drive_folders": drives, "local_path": local,
         "drive_criar_categorias": bool(dados.get("drive_criar_categorias")) and bool(drives),
@@ -216,6 +223,8 @@ def criar_pastas_drive(sid: str):
                 erro("Este Servir não tem pastas de categoria.")
             if not any(drive.extrair_id_pasta(d.get("link")) != "root" for d in s.get("drive_folders", [])):
                 erro("Este Servir não tem pasta do Drive configurada.")
+            if not any(drive.categorias_da_pasta(s, d) for d in s.get("drive_folders", []) if not d.get("auto")):
+                erro("Nenhuma categoria foi ligada a uma pasta do Drive.")
             try:
                 resultado = drive.criar_pastas_categorias(s)
             except RuntimeError as e:

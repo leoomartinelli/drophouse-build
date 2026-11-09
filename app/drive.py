@@ -203,8 +203,18 @@ def _pasta_filha(svc, nome, pai_id):
     return svc.files().create(body=meta, fields='id').execute()['id']
 
 
+def categorias_da_pasta(servir, pasta):
+    """Categorias do Servir que vao dentro desta pasta base do Drive. Sem a lista "categorias" (Servir antigo ou so
+    um Drive) vao todas; com ela, so as escolhidas (ex.: Voltz/Bold/Burn no Drive do Eleve, GHS so no do GHS)."""
+    todas = servir.get("pastas_predefinidas", [])
+    escolhidas = pasta.get("categorias")
+    if escolhidas is None:
+        return list(todas)
+    return [c for c in todas if c in escolhidas]
+
+
 def criar_pastas_categorias(servir):
-    """Cria, dentro de cada pasta do Drive do Servir, uma pasta por categoria ('Voltz 2026-10-08').
+    """Cria, dentro de cada pasta do Drive do Servir, uma pasta por categoria dela ('Voltz 2026-10-08').
     Retorna uma lista com o resultado de cada pasta (ja existentes sao reaproveitadas)."""
     if not DISPONIVEL:
         raise RuntimeError("Bibliotecas da API do Google não estão instaladas.")
@@ -219,7 +229,7 @@ def criar_pastas_categorias(servir):
         base = extrair_id_pasta(pasta.get("link"))
         if base == 'root':
             continue  # nunca cria categorias soltas na raiz do Drive
-        for cat in servir.get("pastas_predefinidas", []):
+        for cat in categorias_da_pasta(servir, pasta):
             nome = core.nome_pasta_categoria(cat)
             try:
                 fid = _pasta_filha(svc, nome, base)
