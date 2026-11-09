@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import atualizador, core, drive, editor, lan, painel, raw, review, stats, transfer, versao
+from . import atualizador, core, drive, editor, lan, painel, raw, review, separar, stats, transfer, versao
 from .core import E
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -678,10 +678,22 @@ def upload_separado(d: dict = Body(...)):
         erro("Escolha a categoria de pelo menos uma foto.")
     if len(vistos) < len(lista):
         erro(f"Todas as fotos precisam de uma categoria: faltam {len(lista) - len(vistos)}.")
+    trocas = {}
+
+    def separar_no_pc(grupos):
+        # no PC tambem: cada foto vai para a pasta da sua categoria (o PC fica igual ao Drive). So depois do login e
+        # das pastas do Drive conferidos; se o envio falhar depois, a separacao continua valendo.
+        try:
+            trocas.update(separar.separar_no_pc([(separar.categoria_do_link(E.active_servir, link), fotos)
+                                                 for link, fotos in grupos], E.sessao_fotografo or ""))
+        except OSError as e:
+            raise RuntimeError(f"Não foi possível separar as fotos no computador: {e}")
+        return [(link, [trocas.get(f, f) for f in fotos]) for link, fotos in grupos]
     try:
-        r = drive.iniciar_upload_separado(grupos, E.sessao_fotografo or "")
+        r = drive.iniciar_upload_separado(grupos, E.sessao_fotografo or "", separar_no_pc)
     except RuntimeError as e:
         erro(str(e))
+    r["movidas"] = len(trocas)
     painel.liberar()          # como no envio normal: o voluntario terminou e o PC ja fica livre para o proximo
     painel.limpar_cache()
     return r

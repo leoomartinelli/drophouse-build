@@ -356,15 +356,18 @@ def iniciar_upload(link_pasta, fotografo=""):
     return {"id": job["id"], "total": job["total"], "ignoradas": ignoradas}
 
 
-def iniciar_upload_separado(grupos, fotografo=""):
+def iniciar_upload_separado(grupos, fotografo="", antes_de_enviar=None):
     """"Enviar separado": cada grupo [(link da pasta, [fotos])] vira um envio para a sua pasta (categoria).
     Todas as pastas sao conferidas antes de enfileirar qualquer grupo: uma pasta errada nao deixa envio pela metade.
-    Grupo cujas fotos ja foram (ou estao indo) para aquela pasta e pulado e contado em "ignoradas"."""
+    Grupo cujas fotos ja foram (ou estao indo) para aquela pasta e pulado e contado em "ignoradas".
+    antes_de_enviar(grupos) -> grupos roda depois do login e das pastas conferidos (ex.: separar as fotos no PC)."""
     creds = _preparar_envio()
     destinos = {}
     for link, _ in grupos:
         if link not in destinos:
             destinos[link] = _destino(creds, link)
+    if antes_de_enviar:
+        grupos = antes_de_enviar(grupos)
     envios, ignoradas = [], 0
     for link, fotos in grupos:
         folder_id, destino_nome = destinos[link]
