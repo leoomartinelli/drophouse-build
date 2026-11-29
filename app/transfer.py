@@ -6,13 +6,13 @@ import time
 
 import psutil
 
-from . import core, lan, metadados, painel, raw, stats
+from . import core, ejetar, lan, metadados, painel, raw, stats
 from .core import E
 
 
 # ---------- origem (cartao SD / pasta manual) ----------
 
-_part = {"t": 0.0, "lista": []}
+_part = {"t": float("-inf"), "lista": []}
 _lock_part = threading.Lock()
 
 
@@ -82,6 +82,29 @@ def monitorar_cartao():
                 E.drive_path = ""
                 E.cartao_detectado = False
                 iniciais = atuais
+
+
+def _cartao_da_origem():
+    """O cartao de onde as fotos vieram, se a origem for a raiz de uma midia removivel (nao uma pasta qualquer)."""
+    alvo = os.path.normcase(os.path.normpath(E.drive_path or ""))
+    if not alvo or alvo == ".":
+        return None
+    for c in _candidatos():
+        if os.path.normcase(os.path.normpath(c["mountpoint"])) == alvo:
+            return c
+    return None
+
+
+def ejetar_cartao():
+    """Ejeta o cartao da origem. Devolve "ejetado", "falhou" ou "" (origem nao e um cartao)."""
+    c = _cartao_da_origem()
+    if not c:
+        return ""
+    if not ejetar.ejetar(c["device"], c["mountpoint"]):
+        return "falhou"
+    _part["t"] = float("-inf")
+    E.drive_path, E.cartao_detectado, E.origem_manual = "", False, False
+    return "ejetado"
 
 
 def definir_origem(pasta):
@@ -558,6 +581,15 @@ def _copiar(fotografo, destino, base_fotografo, arquivos, converter_raw=False, t
                     core.raiz_servir(E.active_servir), base_fotografo, len(copiados), time.time() - t0)
             except Exception as e:
                 print(f"Erro ao registrar tempo de descarregamento: {e}")
+        # o cartao ja nao e mais preciso (a conversao de RAW usa as copias do PC): ejeta para o voluntario tirar
+        cartao = ""
+        if copiados and E.transfer.get("ejetar", True):
+            E.transfer["msg"] = "Ejetando o cartão..."
+            try:
+                cartao = ejetar_cartao()
+            except Exception as e:
+                print(f"Erro ao ejetar o cartao: {e}")
+                cartao = "falhou"
         falhas_raw = []
         if converter_raw:
             transferidos, falhas_raw = _converter_raws(destino, transferidos, marca)
@@ -570,7 +602,11 @@ def _copiar(fotografo, destino, base_fotografo, arquivos, converter_raw=False, t
         msg = f"{len(copiados)} arquivo(s) copiados" + (f", {falhas} com erro (veja o log)" if falhas else "")
         if falhas_raw:
             msg += f" · {len(falhas_raw)} RAW não convertido(s), ficaram em RAW (veja o log)"
-        E.transfer.update(estado="concluido", progresso=1, mini="", msg=msg,
+        if cartao == "ejetado":
+            msg += " · cartão ejetado, já pode tirar"
+        elif cartao == "falhou":
+            msg += " · não deu para ejetar o cartão, ejete pelo computador antes de tirar"
+        E.transfer.update(estado="concluido", progresso=1, mini="", msg=msg, cartao=cartao,
                           revisaveis=len(transferidos), falhas=falhas, falhas_raw=len(falhas_raw))
         painel.concluido()
         stats.atualizar_voluntarios_em_segundo_plano()

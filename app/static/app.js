@@ -934,8 +934,8 @@ async function vDescarregar() {
         if (t.aviso) await alerta('Atenção', t.aviso);
         W.step = 5; await render();
         const fim = document.querySelector('.fim'); if (fim) { mascoteEstado(fim.querySelector('.mascote'), 'feliz-pula', 'feliz'); confete(fim); }
-        if (t.revisaveis > 0 && await confirmar('Cópia concluída', `${t.revisaveis} foto(s) copiadas!${t.falhas ? `\n(${t.falhas} arquivo(s) com erro de cópia — veja o log do servidor.)` : ''}${t.falhas_raw ? `\n(${t.falhas_raw} RAW não puderam ser convertidos e ficaram em RAW — veja o log do servidor.)` : ''}\n\nAbrir a seleção agora para revisar e apagar as fotos indesejadas?`, 'Abrir seleção', 'Agora não')) abrirRevisor();
-        else if (t.revisaveis === 0) alerta('Concluído', 'A cópia terminou, mas nenhuma imagem compatível com revisão foi transferida.');
+        if (t.revisaveis > 0 && await confirmar('Cópia concluída', `${t.revisaveis} foto(s) copiadas!${t.falhas ? `\n(${t.falhas} arquivo(s) com erro de cópia — veja o log do servidor.)` : ''}${t.falhas_raw ? `\n(${t.falhas_raw} RAW não puderam ser convertidos e ficaram em RAW — veja o log do servidor.)` : ''}${t.cartao === 'ejetado' ? '\n\nO cartão foi ejetado: já pode tirar do leitor.' : t.cartao === 'falhou' ? '\n\nNão deu para ejetar o cartão sozinho: ejete pelo computador antes de tirar.' : ''}\n\nAbrir a seleção agora para revisar e apagar as fotos indesejadas?`, 'Abrir seleção', 'Agora não')) abrirRevisor();
+        else if (t.revisaveis === 0) alerta('Concluído', 'A cópia terminou, mas nenhuma imagem compatível com revisão foi transferida.' + (t.cartao === 'ejetado' ? ' O cartão foi ejetado.' : ''));
       }
     }, 600);
     acenderTela();          // depois do iniciarPoll: ele chama pararPoll, que solta a tela
