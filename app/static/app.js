@@ -929,7 +929,11 @@ async function vDescarregar() {
       if (telaPreset(t.preset)) return;
       pararPoll(); travarPreset();          // da para aplicar outro em seguida
       const p = t.preset, el = q('#pre-st');
-      if (p && S.presetVisto) {
+      if (p && S.presetVisto && p.cancelado) {
+        S.presetVisto = false;
+        if (el) el.textContent = 'Preset cancelado: as fotos voltaram a ser como eram.';
+        toast('Preset cancelado: as fotos voltaram a ser como eram.');
+      } else if (p && S.presetVisto) {
         S.presetVisto = false;
         const msg = p.nome ? `Preset "${p.nome}" aplicado em ${fmtNum(p.total - p.erros)} foto(s).` : `${fmtNum(p.total - p.erros)} foto(s) salvas.`;
         if (el) el.textContent = msg + (p.erros ? ` ${p.erros} não puderam ser salvas (veja o log).` : '');
@@ -1070,15 +1074,26 @@ function telaPreset(p) {
     bg.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-busy="true" aria-labelledby="cp-titulo" aria-describedby="cp-num" tabindex="-1">
       ${mascote('recebendo', 84)}<h2 id="cp-titulo"></h2><progress id="cp-barra" max="1" value="0"></progress>
       <p class="cp-num" id="cp-num" aria-live="polite"></p>
-      <p class="mut mini">Aguarde nesta tela. O envio para o Drive é liberado quando todas as fotos estiverem prontas.</p></div>`;
+      <p class="mut mini" id="cp-dica">Aguarde nesta tela. O envio para o Drive é liberado quando todas as fotos estiverem prontas.</p>
+      <div class="btns"><button class="cinza" id="cp-cancelar">${ic('x')}Cancelar</button></div></div>`;
+    // cancelar: para o preset e as fotos voltam a ser como eram antes dele (o servidor desfaz em segundo plano)
+    bg.querySelector('#cp-cancelar').onclick = async ev => {
+      const b = ev.currentTarget;
+      if (!await confirmar('Cancelar o preset', 'O preset para de ser aplicado e todas as fotos voltam a ser como eram antes dele.', 'Cancelar o preset', 'Continuar aplicando', true)) return;
+      b.disabled = true;
+      try { await api('/api/editor/aplicar/cancelar', { body: {} }); }
+      catch (e) { b.disabled = false; toast(e.message, true); }
+    };
     // nada embaixo responde ao teclado (atalhos da tela, Tab, Esc) enquanto o loading estiver aberto
     bg.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Tab' || e.key === 'Escape') e.preventDefault(); });
     $modal.appendChild(bg);
     requestAnimationFrame(() => bg.querySelector('.modal').focus());
   }
-  bg.querySelector('#cp-titulo').textContent = p.nome ? `Aplicando o preset "${p.nome}"` : 'Salvando as fotos editadas';
-  bg.querySelector('#cp-barra').value = p.total ? p.feitos / p.total : 0;
-  bg.querySelector('#cp-num').textContent = `${fmtNum(p.feitos)} de ${fmtNum(p.total)} fotos`;
+  const desfazendo = p.cancelando || p.cancelado;
+  bg.querySelector('#cp-titulo').textContent = desfazendo ? 'Desfazendo o preset…' : p.nome ? `Aplicando o preset "${p.nome}"` : 'Salvando as fotos editadas';
+  bg.querySelector('#cp-barra').value = desfazendo ? 1 : p.total ? p.feitos / p.total : 0;
+  bg.querySelector('#cp-num').textContent = desfazendo ? 'As fotos estão voltando a ser como eram.' : `${fmtNum(p.feitos)} de ${fmtNum(p.total)} fotos`;
+  bg.querySelector('#cp-cancelar').classList.toggle('hidden', !!desfazendo);
   if (Number.isInteger(p.pronta)) miniaturaNoMascote(bg.querySelector('.mascote'), `/api/revisor/imagem/${p.pronta}?lado=96`);
   return true;
 }
