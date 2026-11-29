@@ -689,7 +689,8 @@ async function vDescarregar() {
     ${sv ? `<span class="rotulo" id="s-fot-r">Fotógrafo (voluntário)</span>
       <div class="chips escolha" role="radiogroup" aria-labelledby="s-fot-r">${sv.voluntarios.concat('Outro...').map(v => `<button type="button" role="radio" class="chip ${S.sel.fot === v ? 'sel' : ''}" aria-checked="${S.sel.fot === v}" data-fot="${esc(v)}">${v === 'Outro...' ? ic('add') + 'Outro' : esc(v)}</button>`).join('')}</div>
       <input type="text" id="s-outro" aria-label="Nome do fotógrafo" placeholder="Digite o nome do fotógrafo" value="${esc(S.sel.outro || '')}" class="${S.sel.fot === 'Outro...' ? '' : 'hidden'}" style="margin-top:6px">${campoErro('s-outro')}
-      <label for="s-cat">Em qual categoria salvar?</label><select id="s-cat">${cats.map(c => `<option ${S.sel.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`
+      <label for="s-cat">Em qual categoria salvar?</label><select id="s-cat">${cats.map(c => `<option value="${esc(c)}" ${S.sel.cat === c ? 'selected' : ''}>${c === 'Raiz (Nenhuma)' && cats.length > 1 ? 'Várias categorias (separo no envio ao Drive)' : esc(c)}</option>`).join('')}</select>
+      ${cats.length > 1 ? `<p class="mut mini ${S.sel.cat === 'Raiz (Nenhuma)' ? '' : 'hidden'}" id="s-cat-dica">Fotografou em vários lugares? No fim, use <b>Enviar separado</b>: cada foto vai para a pasta da sua categoria no Drive e aqui no computador.</p>` : ''}`
       : `<label for="s-nome">Nome do fotógrafo</label><input type="text" id="s-nome" list="s-nomes" autocomplete="off" value="${esc(S.sel.nome || '')}" placeholder="Digite o nome do fotógrafo">${campoErro('s-nome')}
       <datalist id="s-nomes">${sugestoes.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <label class="check"><input type="checkbox" id="s-sub" ${S.sel.sub ? 'checked' : ''}><span>Criar subpasta com o nome do fotógrafo</span></label>`}
@@ -851,7 +852,7 @@ async function vDescarregar() {
         atualizaFinal();
       });
       q('#s-outro').oninput = e => { S.sel.outro = e.target.value; atualizaFinal(); };
-      q('#s-cat').onchange = e => { S.sel.cat = e.target.value; atualizaFinal(); };
+      q('#s-cat').onchange = e => { S.sel.cat = e.target.value; if (q('#s-cat-dica')) q('#s-cat-dica').classList.toggle('hidden', S.sel.cat !== 'Raiz (Nenhuma)'); atualizaFinal(); };
       if (S.sel.fot === 'Outro...') q('#s-outro').focus(); else { const s = $app.querySelector('[data-fot].sel'); if (s) s.focus(); }
     } else { q('#s-nome').oninput = e => { S.sel.nome = e.target.value; }; q('#s-sub').onchange = e => { S.sel.sub = e.target.checked; }; q('#s-nome').focus(); }
     const avancar = () => {
@@ -1969,12 +1970,13 @@ async function abrirEnvioSeparado(destinos) {
     if (sem) return toast(`Todas as fotos precisam de uma categoria: faltam ${fmtNum(sem)}.`, true);
     const grupos = destinos.map((d, k) => ({ link: d.l, nome: nomeCat(d), indices: cat.map((c, i) => c === k ? i : -1).filter(i => i >= 0) })).filter(g => g.indices.length);
     const resumo = grupos.map(g => `${g.nome}: ${fmtNum(g.indices.length)} foto(s)`).join('\n');
-    if (!await confirmar('Enviar para o Drive', `${resumo}\n\nCada grupo vai para a pasta da sua categoria.`, 'Enviar', 'Voltar')) return;
+    if (!await confirmar('Enviar para o Drive', `${resumo}\n\nCada grupo vai para a pasta da sua categoria no Drive e, aqui no computador, para a pasta dessa categoria.`, 'Enviar', 'Voltar')) return;
     const b = $('#sp-enviar'); b.disabled = true;
     try {
       const res = await api('/api/upload/separado', { body: { grupos: grupos.map(g => ({ link: g.link, indices: g.indices })) } });
       document.removeEventListener('keydown', tecla); el.remove(); document.body.classList.remove('tela-cheia');
-      const fim = confirmacaoEnvio(res.ignoradas ? `${fmtNum(res.ignoradas)} foto(s) já enviadas foram puladas.` : '');
+      const fim = confirmacaoEnvio([res.movidas ? `${fmtNum(res.movidas)} foto(s) separadas nas pastas das categorias no computador.` : '',
+        res.ignoradas ? `${fmtNum(res.ignoradas)} foto(s) já enviadas foram puladas.` : ''].filter(Boolean).join(' '));
       uploadsAtualiza();
       try { await liberarParaProximo(); } catch (er) { toast(er.message, true); }
       await fim;

@@ -304,12 +304,16 @@ def marcar_envio_drive(atual):
     desde o fim da copia (so a primeira vez)."""
     with _lock_enviados:
         dados = carregar_descarregamentos(atual["raiz"])
-        for ev in dados.get(atual["chave"], {}).get("eventos", []):
-            if ev.get("fim_ts") == atual["fim_ts"] and ev.get("segundos_ate_envio") is None:
-                ev["segundos_ate_envio"] = round(time.time() - atual["fim_ts"], 1)
-                with open(os.path.join(atual["raiz"], ARQ_DESCARREGAMENTOS), "w", encoding="utf-8") as f:
-                    json.dump(dados, f)
-                return
+        mudou = False
+        # "chaves": o descarregamento foi dividido entre categorias no "Enviar separado" (app/separar.py)
+        for chave in atual.get("chaves") or [atual["chave"]]:
+            for ev in dados.get(chave, {}).get("eventos", []):
+                if ev.get("fim_ts") == atual["fim_ts"] and ev.get("segundos_ate_envio") is None:
+                    ev["segundos_ate_envio"] = round(time.time() - atual["fim_ts"], 1)
+                    mudou = True
+        if mudou:
+            with open(os.path.join(atual["raiz"], ARQ_DESCARREGAMENTOS), "w", encoding="utf-8") as f:
+                json.dump(dados, f)
 
 
 def formatar_duracao(segundos):

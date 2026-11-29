@@ -152,3 +152,102 @@ def test_lista_traz_a_hora_de_cada_foto():
     r = local.get("/api/revisor").json()
     assert len(r["momentos"]) == len(r["arquivos"]) == 3
     assert r["momentos"] == [int(os.path.getmtime(p)) for p in E.arquivos_transferidos]
+
+
+# ---------- separar no PC: a foto vai tambem para a pasta da categoria no computador ----------
+
+PASTA_VOLTZ = "https://drive.google.com/drive/folders/3VoltzDeHojeXYZ"
+PASTA_GHS = "https://drive.google.com/drive/folders/4GhsDeHojeABCDE"
+
+
+@pytest.fixture(autouse=True)
+def sem_voluntarios_txt(monkeypatch):
+    monkeypatch.setattr(drive, "gravar_voluntarios", lambda *a, **k: [])   # Google simulado: nada de voluntarios.txt
+
+
+def servir_com_categorias():
+    r = local.post("/api/servir", json={
+        "nome": f"Eleve {time.time_ns()}", "voluntarios": ["Ana"], "pastas_predefinidas": ["Voltz", "GHS"],
+        "drive_folders": [{"link": PASTA_X, "nome": "Eleve"},
+                          {"link": PASTA_VOLTZ, "nome": core.nome_pasta_categoria("Voltz"), "auto": True,
+                           "categoria": "Voltz", "data": core.hoje()},
+                          {"link": PASTA_GHS, "nome": core.nome_pasta_categoria("GHS"), "auto": True,
+                           "categoria": "GHS", "data": core.hoje()}]})
+    assert r.status_code == 200, r.text
+    return core.raiz_servir(r.json())
+
+
+def fotos_em(pasta):
+    return sorted(f for f in os.listdir(pasta) if not f.startswith(".")) if os.path.isdir(pasta) else []
+
+
+def test_enviar_separado_tambem_separa_no_pc(drive_falso):
+    from app import stats
+    raiz = servir_com_categorias()
+    descarregar("Ana", 5, categoria="Raiz (Nenhuma)")         # "Várias categorias": tudo em <Servir>/Ana
+    antes = [os.path.basename(p) for p in E.arquivos_transferidos]
+    # uma foto ja tinha sido editada (original e ajustes em .originais) e outra ja tinha ido ao Drive
+    editada = E.arquivos_transferidos[4]
+    orig_dir = os.path.join(os.path.dirname(editada), editor.PASTA_ORIGINAIS)
+    os.makedirs(orig_dir)
+    open(os.path.join(orig_dir, "original.jpg"), "wb").write(b"\xff\xd8\xff\xd9")
+    with open(os.path.join(orig_dir, os.path.basename(editada) + ".ajustes.json"), "w") as f:
+        f.write('{"original": "original.jpg", "ajustes": {}}')
+    core.marcar_enviados(raiz, [E.arquivos_transferidos[0]], "outra")
+
+    r = local.post("/api/upload/separado", json={"grupos": [{"link": PASTA_VOLTZ, "indices": [0, 1, 2]},
+                                                            {"link": PASTA_GHS, "indices": [3, 4]}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["movidas"] == 5
+    voltz = os.path.join(raiz, core.nome_pasta_categoria("Voltz"), "Ana")
+    ghs = os.path.join(raiz, core.nome_pasta_categoria("GHS"), "Ana")
+    assert fotos_em(voltz) == antes[:3] and fotos_em(ghs) == antes[3:]
+    assert not os.path.exists(os.path.join(raiz, "Ana"))     # a pasta de origem vazia sai
+    # a lista da sessao aponta para os novos lugares e o envio sobe os arquivos de la
+    assert [os.path.dirname(p) for p in E.arquivos_transferidos] == [voltz] * 3 + [ghs] * 2
+    esperar(drive_falso, 2)
+    assert sorted(drive_falso) == sorted([("3VoltzDeHojeXYZ", antes[:3]), ("4GhsDeHojeABCDE", antes[3:])])
+    # a edicao vai junto (da para continuar editando ou restaurar)
+    nova = os.path.join(ghs, antes[4])
+    assert editor.registro(nova) and editor.original_de(nova) == os.path.join(ghs, editor.PASTA_ORIGINAIS, "original.jpg")
+    # o registro de "ja enviada" acompanha a foto
+    assert core._chave_arquivo(raiz, os.path.join(voltz, antes[0])) in core.carregar_enviados(raiz)
+    # estatisticas: cada foto na sua categoria, sem contar duas vezes o que foi descarregado
+    cats = {c["nome"]: {f["nome_fotografo"]: f for f in c["fotografos"]} for c in stats.obter_estatisticas_locais()}
+    assert set(cats) == {"Voltz", "GHS"}
+    assert cats["Voltz"]["Ana"]["total_fotos"] == 3 and cats["Voltz"]["Ana"]["descarregadas"] == 3
+    assert cats["GHS"]["Ana"]["total_fotos"] == 2 and cats["GHS"]["Ana"]["descarregadas"] == 2
+    # o tempo ate o envio ao Drive fica marcado nas duas partes
+    assert all(ev["segundos_ate_envio"] is not None
+               for c in ("Voltz", "GHS") for ev in cats[c]["Ana"]["descarregamentos"])
+
+
+def test_pasta_que_nao_e_de_categoria_nao_move(drive_falso):
+    raiz = servir_com_categorias()
+    descarregar("Ana", 3, categoria="Voltz")
+    voltz = os.path.join(raiz, core.nome_pasta_categoria("Voltz"), "Ana")
+    # Voltz: ja esta na pasta certa; pasta base do Eleve: nao e de categoria, fica onde esta
+    r = local.post("/api/upload/separado", json={"grupos": [{"link": PASTA_VOLTZ, "indices": [0]},
+                                                            {"link": PASTA_X, "indices": [1, 2]}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["movidas"] == 0 and len(fotos_em(voltz)) == 3
+
+
+def test_categoria_que_ja_tem_fotos_ganha_subpasta(drive_falso):
+    raiz = servir_com_categorias()
+    descarregar("Ana", 2, categoria="GHS")                    # descarregamento anterior, ja em GHS/Ana
+    assert local.post("/api/transferencia/nova").status_code == 200
+    descarregar("Ana", 2, categoria="Raiz (Nenhuma)")
+    r = local.post("/api/upload/separado", json={"grupos": [{"link": PASTA_GHS, "indices": [0, 1]}]})
+    assert r.status_code == 200, r.text
+    ghs = os.path.join(raiz, core.nome_pasta_categoria("GHS"), "Ana")
+    assert len(fotos_em(ghs)) == 2 + 1 and len(fotos_em(os.path.join(ghs, "Ana_2"))) == 2   # 2 fotos + subpasta Ana_2
+
+
+def test_sem_login_nao_move_nada(drive_falso, monkeypatch):
+    raiz = servir_com_categorias()
+    descarregar("Ana", 2, categoria="Raiz (Nenhuma)")
+    monkeypatch.setattr(drive, "_credenciais", lambda: None)
+    r = local.post("/api/upload/separado", json={"grupos": [{"link": PASTA_GHS, "indices": [0, 1]}]})
+    assert r.status_code == 400 and "logado" in r.json()["detail"]
+    assert len(fotos_em(os.path.join(raiz, "Ana"))) == 2      # as fotos continuam onde estavam
