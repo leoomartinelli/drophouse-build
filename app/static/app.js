@@ -48,11 +48,50 @@ async function api(url, opts = {}) {
   // X-DropHouse: o servidor so aceita pedidos que mudam algo com este cabecalho (barra pedidos vindos de outros sites)
   const o = { method: opts.method || 'GET', headers: { 'X-DropHouse': '1' } };
   if (opts.body !== undefined) { o.body = JSON.stringify(opts.body); o.headers['Content-Type'] = 'application/json'; if (!opts.method) o.method = 'POST'; }
-  const r = await fetch(url, o);
-  let d = null; try { d = await r.json(); } catch (e) { }
+  const fim = o.method !== 'GET' && !opts.quieto && !QUIETAS.some(x => x.test(url)) ? carregando(opts.carregando) : null;
+  let r, d = null;
+  try { r = await fetch(url, o); try { d = await r.json(); } catch (e) { } } finally { if (fim) fim(); }
   if (!r.ok) throw new Error((d && (d.detail || d.erro)) || ('Erro ' + r.status));
   return d;
 }
+// acoes que rodam por tras enquanto a pessoa mexe (editor ao vivo, contagem do cartao, presenca): sem splash
+const QUIETAS = [/^\/api\/atividade/, /^\/api\/editor\/\d+\//, /^\/api\/origem\/previa/, /^\/api\/servir\/[^/]+\/drive-pastas/];
+
+// ---------- splash de carregamento: o mascote do DropHouse cobre a tela enquanto algo carrega ----------
+// So aparece se demorar mais que `espera` ms (nada pisca nas respostas rapidas). Varios carregamentos ao mesmo tempo
+// dividem o mesmo splash; ele sai quando o ultimo termina. Devolve a funcao que encerra este carregamento.
+const SPLASH = { n: 0, t: null, textos: [] };
+function carregando(texto = 'Carregando…', espera = 300) {
+  const meu = { texto };
+  SPLASH.n++; SPLASH.textos.push(meu);
+  const mostra = () => {
+    SPLASH.t = null;
+    if (!SPLASH.n || $modal.children.length) return;   // uma janela (ou o loading do preset) ja esta na frente
+    let bg = document.getElementById('splash');
+    if (!bg) {
+      bg = document.createElement('div'); bg.id = 'splash'; bg.className = 'modal-bg carregando splash';
+      bg.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-busy="true" aria-labelledby="sp-txt" tabindex="-1">${mascote('recebendo', 84)}<h2 id="sp-txt"></h2></div>`;
+      bg.addEventListener('keydown', e => { e.stopPropagation(); e.preventDefault(); });   // nada embaixo responde ao teclado
+      bg._foco = document.activeElement;
+      document.body.appendChild(bg);
+      bg.querySelector('.modal').focus();
+    }
+    bg.querySelector('#sp-txt').textContent = SPLASH.textos[SPLASH.textos.length - 1].texto;
+  };
+  if (espera <= 0) mostra(); else if (!SPLASH.t && !document.getElementById('splash')) SPLASH.t = setTimeout(mostra, espera);
+  else if (document.getElementById('splash')) mostra();
+  let feito = false;
+  return () => {
+    if (feito) return; feito = true;
+    SPLASH.n--; SPLASH.textos.splice(SPLASH.textos.indexOf(meu), 1);
+    const bg = document.getElementById('splash');
+    if (SPLASH.n) { if (bg) bg.querySelector('#sp-txt').textContent = SPLASH.textos[SPLASH.textos.length - 1].texto; return; }
+    clearTimeout(SPLASH.t); SPLASH.t = null;
+    if (bg) { const f = bg._foco; bg.remove(); if (f && f.isConnected && !document.querySelector('.modal-bg')) f.focus(); }
+  };
+}
+async function comSplash(texto, fn) { const fim = carregando(texto); try { return await fn(); } finally { fim(); } }
+
 // avisos rapidos: empilhados no rodape (varios seguidos nao se sobrepoem)
 function toast(msg, err) {
   let pilha = document.getElementById('toasts');
@@ -286,6 +325,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 function pararPoll() { if (S.poll) { clearInterval(S.poll); S.poll = null; } soltarTela(); document.title = TITULO; }
 function iniciarPoll(fn, ms) { pararPoll(); S.poll = setInterval(fn, ms); }
 async function render() {
+  const fim = carregando();
+  try { await desenhar(); } finally { fim(); }
+}
+async function desenhar() {
   try { await carregar(); } catch (e) { $app.innerHTML = `<div class="wrap"><p class="bad">Servidor indisponível: ${esc(e.message)}</p></div>`; return; }
   if (S.st.servir_finalizado_remotamente) {
     await api('/api/ack-finalizado', { body: {} }); S.st.active_servir = null;
@@ -293,7 +336,7 @@ async function render() {
   }
   if (S.view === 'home' && (S.st.active_servir || S.avulso) && S.entrou) S.view = 'descarregar';
   document.body.dataset.largura = TELAS_ESTREITAS.includes(S.view) ? 'estreito' : 'largo';
-  ({ home: vHome, descarregar: vDescarregar, historico: vHistorico, drive: vDrive, google: vGoogle, predef: vPredef }[S.view] || vHome)();
+  await ({ home: vHome, descarregar: vDescarregar, historico: vHistorico, drive: vDrive, google: vGoogle, predef: vPredef }[S.view] || vHome)();
 }
 
 // cria no Drive as pastas de categoria do Servir (com a data de hoje) assim que ele comeca; nao bloqueia a tela
@@ -309,7 +352,7 @@ async function criarPastasDriveAuto(sv) {
 
 // ---------- painel de acompanhamento: QR code que abre o painel em qualquer celular da mesma rede ----------
 async function mostrarQR() {
-  let info; try { info = await api('/api/painel/info'); } catch (e) { return toast(e.message, true); }
+  let info; try { info = await comSplash('Carregando…', () => api('/api/painel/info')); } catch (e) { return toast(e.message, true); }
   const bg = document.createElement('div'); bg.className = 'modal-bg';
   bg.innerHTML = `<div class="modal qr-modal"><h2>Painel de acompanhamento</h2>
     <p class="mut mini">Escaneie com um celular na <b>mesma rede</b> deste computador.</p>
@@ -793,8 +836,7 @@ async function vDescarregar() {
         if (livre != null && W.previa && W.previa.bytes > livre &&
           !await confirmar('Pode faltar espaço', `As fotos ocupam cerca de ${fmtBytes(W.previa.bytes)}, mas o disco de destino tem ${fmtBytes(livre)} livres.\n\nA cópia pode parar no meio.`, 'Copiar mesmo assim', 'Cancelar', true)) return;
         // ler a data de cada foto num cartao lento pode levar uns segundos: avisa se demorar
-        const aviso = setTimeout(() => toast('Lendo as datas das fotos do cartão…'), 700);
-        let plano; try { plano = await api('/api/transferencia/plano', { body }); } finally { clearTimeout(aviso); }
+        const plano = await api('/api/transferencia/plano', { body, carregando: 'Lendo as fotos do cartão…' });
         if (plano.total_encontrados === 0) return alerta('Informação', 'Nenhuma imagem encontrada nas pastas selecionadas.');
         let modo = 'novas';
         if (plano.novas === 0 && plano.ja_descarregados > 0) {
@@ -1300,7 +1342,7 @@ function curvaSuave(pts) {
 const edIc = n => ic(n);
 
 async function abrirEditor(inicio = 0) {
-  let info, pre; try { [info, pre] = await Promise.all([api('/api/editor'), api('/api/editor-predefinicoes')]); } catch (e) { return toast(e.message, true); }
+  let info, pre; try { [info, pre] = await comSplash('Abrindo o editor…', () => Promise.all([api('/api/editor'), api('/api/editor-predefinicoes')])); } catch (e) { return toast(e.message, true); }
   if (!info.disponivel) return alerta('Editor indisponível', 'O motor de edição (LightCraft) não está instalado neste computador.');
   if (!info.fotos.length) return alerta('Aviso', 'Não há fotos para editar.');
   pararPoll();
@@ -1844,7 +1886,7 @@ async function abrirEditor(inicio = 0) {
 
 // ---------- REVISOR (selecao de fotos) ----------
 async function abrirRevisor() {
-  let lista; try { lista = (await api('/api/revisor')).arquivos; } catch (e) { return toast(e.message, true); }
+  let lista; try { lista = (await comSplash('Abrindo a seleção de fotos…', () => api('/api/revisor'))).arquivos; } catch (e) { return toast(e.message, true); }
   if (!lista.length) return alerta('Aviso', 'Não há fotos na lista de transferência para revisar.');
   pararPoll();
   const v = Date.now();   // muda a cada abertura: a URL so tem o indice, entao sem isso o navegador reaproveita fotos de descarregamentos anteriores
@@ -2398,4 +2440,5 @@ try { if (sessionStorage.getItem('voltarDescarregar')) { sessionStorage.removeIt
   }, { passive: true });
 })();
 
-render();
+// abertura do app: o splash aparece na hora, ate a primeira tela ficar pronta
+{ const fim = carregando('Abrindo o DropHouse…', 0); render().finally(fim); }
