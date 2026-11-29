@@ -504,7 +504,8 @@ def test_loading_do_preset_bloqueia_o_drive_ate_terminar(monkeypatch, tmp_path):
         if not _status()["preset"]["rodando"]:
             break
         time.sleep(0.05)
-    assert _status()["preset"] == {"nome": "Lareira", "total": 3, "feitos": 3, "erros": 0, "rodando": False, "pronta": 2}
+    assert _status()["preset"] == {"nome": "Lareira", "total": 3, "feitos": 3, "erros": 0, "rodando": False, "pronta": 2,
+                                     "cancelando": False, "cancelado": False}
     assert local.post("/api/upload/iniciar", json={"link": ""}).status_code == 200   # terminou: o Drive libera
     local.post("/api/transferencia/nova", json={})
     assert _status()["preset"] is None                # o lote terminado nao aparece no proximo descarregamento
@@ -520,3 +521,48 @@ def test_sem_preset_nao_tem_loading_e_o_drive_libera(monkeypatch, tmp_path):
     E.arquivos_transferidos = [foto]
     assert _status()["preset"] is None and _status()["edicoes_pendentes"] == 0
     assert local.post("/api/upload/iniciar", json={"link": ""}).status_code == 200
+
+
+# ---------- cancelar o preset em todas as fotos ----------
+
+def _esperar_lote(condicao):
+    for _ in range(400):
+        lote = editor.situacao_lote()
+        if lote and condicao(lote):
+            return lote
+        time.sleep(0.05)
+    raise AssertionError(f"lote nao chegou no estado esperado: {editor.situacao_lote()}")
+
+
+def test_cancelar_preset_sem_preset_rodando_e_recusado():
+    _fila_vazia()
+    editor.LOTE.clear()
+    r = local.post("/api/editor/aplicar/cancelar", json={})
+    assert r.status_code == 400 and "Não há preset" in r.json()["detail"]
+
+
+@motor
+def test_cancelar_preset_volta_todas_as_fotos(monkeypatch):
+    fotos = descarregar(4)
+    _fila_vazia()
+    # ja tinha uma edicao na primeira foto: depois de cancelar, volta para ela (e nao para a original)
+    editor.salvar(fotos[0], {"valores": {"light.exposure": 0.6}})
+    esperar_salvar()
+    ajuste_antes = editor.ajustes_de(E.arquivos_transferidos[0])
+    nomes_antes = [os.path.basename(f) for f in E.arquivos_transferidos]
+    segurar, original = threading.Event(), editor.salvar_agora
+    monkeypatch.setattr(editor, "salvar_agora", lambda foto, aj: (segurar.wait(10), original(foto, aj))[1])
+    casa = next(p for p in editor.predefinicoes_prontas() if p["ajustes"]["perfil"])
+    assert local.post("/api/editor/aplicar", json={"indices": list(range(4)), "ajustes": casa["ajustes"],
+                                                   "grupos": ["luz", "curva", "cor"], "nome": casa["nome"]}).status_code == 200
+    time.sleep(0.3)                                   # a 1a foto ja comecou a salvar (presa no "segurar")
+    assert local.post("/api/editor/aplicar/cancelar", json={}).status_code == 200
+    assert editor.situacao_lote()["rodando"] and editor.situacao_lote()["cancelando"]
+    segurar.set()
+    _esperar_lote(lambda l: l["cancelado"] and not l["rodando"])
+    esperar_salvar()
+    lista = E.arquivos_transferidos
+    assert [os.path.basename(f) for f in lista] == nomes_antes
+    assert editor.ajustes_de(lista[0]) == ajuste_antes          # a edicao de antes do preset
+    assert all(editor.registro(f) is None for f in lista[1:])  # as outras voltaram a ser a original
+    assert local.post("/api/editor/aplicar/cancelar", json={}).status_code == 400   # nao cancela duas vezes

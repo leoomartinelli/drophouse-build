@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 
 from PIL import Image
@@ -415,9 +416,11 @@ def aplicar_em(fotos, copiados, grupos, nome=""):
     """Cola os ajustes em varias fotos (cada uma mantem o que nao foi copiado) e salva em segundo plano.
     nome: o preset aplicado (a tela de loading mostra), vazio quando sao ajustes colados."""
     fotos = list(fotos)
+    # como cada foto estava antes (None = sem edicao): "Cancelar" volta para isso
+    antes = {f: (registro(f) or {}).get("ajustes") for f in fotos}
     with _lock_fila:
         LOTE.clear()
-        LOTE.update(nome=str(nome or "")[:60], fotos=fotos, total=len(fotos))
+        LOTE.update(nome=str(nome or "")[:60], fotos=fotos, total=len(fotos), antes=antes)
     for foto in fotos:
         salvar(foto, mesclar(ajustes_de(foto), copiados, grupos))
 
@@ -661,10 +664,53 @@ def situacao_lote():
             return None
         fotos, nome, total, pronta = LOTE["fotos"], LOTE["nome"], LOTE["total"], LOTE.get("pronta")
         estados = [SALVANDO.get(_atual(f), "") for f in fotos]
+        cancelando, cancelado = bool(LOTE.get("cancelando")), bool(LOTE.get("cancelado"))
     faltam = sum(1 for e in estados if e == "salvando")
     return {"nome": nome, "total": total, "feitos": total - faltam,
-            "erros": sum(1 for e in estados if e.startswith("erro")), "rodando": faltam > 0,
-            "pronta": pronta}
+            "erros": sum(1 for e in estados if e.startswith("erro")), "rodando": faltam > 0 or cancelando,
+            "pronta": pronta, "cancelando": cancelando, "cancelado": cancelado}
+
+
+def cancelar_lote():
+    """"Cancelar" no loading do preset: o que ainda nao comecou nem e salvo e as fotos que ja ficaram prontas voltam
+    a ser como eram antes do preset (a original, ou a edicao que ja tinham). Roda em segundo plano; a tela segue
+    mostrando o loading ("Desfazendo...") ate terminar. Levanta RuntimeError se nao ha preset em andamento."""
+    with _lock_fila:
+        if not LOTE or LOTE.get("cancelando") or LOTE.get("cancelado"):
+            raise RuntimeError("Não há preset sendo aplicado para cancelar.")
+        fotos, antes = list(LOTE["fotos"]), dict(LOTE.get("antes") or {})
+        if not any(SALVANDO.get(_atual(f)) == "salvando" for f in fotos):
+            raise RuntimeError("O preset já terminou de ser aplicado.")
+        LOTE["cancelando"] = True
+        for f in fotos:                               # tira da fila o que ainda nao comecou
+            a = _atual(f)
+            if _ultimo.pop(a, None) is not None:
+                SALVANDO.pop(a, None)
+
+    def desfazer():
+        try:
+            limite = time.monotonic() + raw.TEMPO_MAXIMO + 30
+            while time.monotonic() < limite:          # a foto que estava salvando termina antes de desfazer
+                with _lock_fila:
+                    if not any(SALVANDO.get(_atual(f)) == "salvando" for f in fotos):
+                        break
+                time.sleep(0.1)
+            for f in fotos:
+                a = _atual(f)
+                try:
+                    anterior = antes.get(f)
+                    if anterior is None:
+                        if registro(a):
+                            restaurar(a)
+                    elif ajustes_de(a) != limpar(anterior):
+                        salvar(a, anterior)          # ja tinha uma edicao antes do preset: volta para ela
+                except Exception as e:
+                    print(f"Erro ao desfazer o preset em {os.path.basename(a)}: {e}")
+        finally:
+            with _lock_fila:
+                LOTE["cancelando"] = False
+                LOTE["cancelado"] = True
+    threading.Thread(target=desfazer, daemon=True).start()
 
 
 def situacao():

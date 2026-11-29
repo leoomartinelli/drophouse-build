@@ -613,6 +613,16 @@ def editor_aplicar(d: dict = Body(...)):
     return {"ok": True, "fotos": len(fotos)}
 
 
+@app.post("/api/editor/aplicar/cancelar")
+def editor_cancelar_aplicar():
+    """"Cancelar" no loading do preset: para e volta as fotos para como estavam antes dele."""
+    try:
+        editor.cancelar_lote()
+    except RuntimeError as e:
+        erro(str(e))
+    return {"ok": True}
+
+
 @app.get("/api/editor-predefinicoes")
 def editor_predefinicoes():
     return {"predefinicoes": editor.predefinicoes(), "curvas": editor.curvas_prontas(), "grupos": editor.GRUPOS}
