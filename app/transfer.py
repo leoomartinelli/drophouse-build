@@ -328,6 +328,45 @@ def miniatura_do_cartao(relativo):
     return alvo
 
 
+EXT_JPEG = ('.jpg', '.jpeg')
+FORMATOS = ("todos", "jpeg", "raw")
+
+
+def _pares(arquivos):
+    """Fotos tiradas em RAW + JPEG (mesma pasta e mesmo nome, ex.: IMG_0001.CR3 e IMG_0001.JPG).
+    Devolve (RAWs que tem um JPEG gemeo, JPEGs que tem um RAW gemeo)."""
+    por_nome = {}
+    for a in arquivos:
+        base, ext = os.path.splitext(a)
+        ext = ext.lower()
+        if ext in core.EXT_RAW or ext in EXT_JPEG:
+            por_nome.setdefault(base.lower(), []).append((a, ext in core.EXT_RAW))
+    raws, jpegs = set(), set()
+    for grupo in por_nome.values():
+        if any(r for _, r in grupo) and any(not r for _, r in grupo):
+            raws.update(a for a, r in grupo if r)
+            jpegs.update(a for a, r in grupo if not r)
+    return raws, jpegs
+
+
+def filtrar_formato(arquivos, formato):
+    """Cartao com RAW + JPEG da mesma foto: "jpeg" fica so com o JPEG dela, "raw" so com o RAW, "todos" com os dois.
+    Foto que so existe num formato vai sempre (nao some foto nenhuma)."""
+    if formato not in FORMATOS:
+        raise ValueError(f"formato invalido: {formato}")
+    if formato == "todos":
+        return list(arquivos)
+    raws, jpegs = _pares(arquivos)
+    fora = raws if formato == "jpeg" else jpegs
+    return [a for a in arquivos if a not in fora]
+
+
+def _formatos(arquivos):
+    """{"raw": RAWs, "pares": fotos em RAW + JPEG} para a tela perguntar qual formato levar."""
+    raws, _ = _pares(arquivos)
+    return {"raw": sum(1 for f in arquivos if f.lower().endswith(core.EXT_RAW)), "pares": len(raws)}
+
+
 def planejar(pastas):
     grupos = _varrer(pastas)                           # uma varredura so para as duas contagens
     novas, ja, total = _separar(grupos, so_novas=True)
@@ -343,6 +382,8 @@ def planejar(pastas):
         "tem_raw": any(f.lower().endswith(core.EXT_RAW) for f in todas),
         "tem_raw_novas": any(f.lower().endswith(core.EXT_RAW) for f in novas),
         "pode_converter_raw": raw.disponivel(),
+        # fotos em RAW + JPEG: a tela pergunta se leva so o JPEG, so o RAW ou os dois
+        "formatos_novas": _formatos(novas), "formatos_todas": _formatos(todas),
     }
 
 
@@ -400,11 +441,13 @@ def cancelar():
 
 # ---------- copia ----------
 
-def iniciar(fotografo, destino_base, pastas, categoria, criar_subpasta, modo, converter_raw=False, so_dias=None):
+def iniciar(fotografo, destino_base, pastas, categoria, criar_subpasta, modo, converter_raw=False, so_dias=None,
+            formato="todos"):
     """modo: 'novas' (apenas apos o ultimo marcador) ou 'todas'.
 
     converter_raw: depois de copiar, transforma as copias RAW do PC em JPEG e apaga essas copias RAW.
-    so_dias: lista de "AAAA-MM-DD"; se vier, copia so as fotos desses dias (cartao com fotos de dias diferentes)."""
+    so_dias: lista de "AAAA-MM-DD"; se vier, copia so as fotos desses dias (cartao com fotos de dias diferentes).
+    formato: "jpeg" ou "raw" leva so um formato das fotos tiradas em RAW + JPEG; "todos" leva os dois."""
     if E.transfer["estado"] == "rodando":
         raise RuntimeError("Ja existe uma transferencia em andamento.")
     destino = core.calcular_caminho_final(destino_base, fotografo, categoria, criar_subpasta)
@@ -419,6 +462,7 @@ def iniciar(fotografo, destino_base, pastas, categoria, criar_subpasta, modo, co
         arquivos = [a for a in arquivos if data_da_foto(a) in escolhidos]
         if not arquivos:
             raise RuntimeError("Nenhuma foto nas datas escolhidas.")
+    arquivos = filtrar_formato(arquivos, formato)
     if converter_raw and not raw.disponivel():
         raise RuntimeError("O conversor de RAW para JPEG não está instalado neste computador.")
     E.arquivos_transferidos = []

@@ -610,6 +610,35 @@ async function vHome() {
   }, 3000);
 }
 
+// pastas do Drive que o voluntario pode escolher: as do Servir ativo, a raiz e as da "Config Drive"
+function opcoesDrive(st) {
+  const sv = st && st.active_servir, opts = [];
+  const dfs = sv ? (sv.drive_folders && sv.drive_folders.length ? sv.drive_folders : (sv.drive_link ? [{ link: sv.drive_link, nome: sv.drive_nome || 'Configurada' }] : [])) : [];
+  dfs.forEach(d => opts.push({ r: 'Pasta do Servir: ' + d.nome, l: d.link }));
+  opts.push({ r: 'Raiz do Google Drive (Padrão)', l: '' }); ((st && st.pastas_drive) || []).forEach(p => opts.push({ r: p.nome, l: p.link }));
+  return opts;
+}
+
+// "Mandei para a pasta errada": escolhe outra pasta do Drive para um envio. O que falta sobe na nova pasta e o
+// que ja subiu e movido para ela. Devolve o nome da nova pasta, ou null se cancelar ou der erro.
+async function trocarPastaEnvio(id, opts, atual) {
+  opts = opts && opts.length ? opts : opcoesDrive(S.st);
+  let escolhida = Math.max(0, opts.findIndex(o => o.r !== atual));
+  const html = `<h2>Trocar a pasta do envio</h2><p>Para qual pasta do Google Drive as fotos devem ir?</p>
+    <select id="tp-sel" aria-label="Nova pasta do Google Drive">${opts.map((o, k) => `<option value="${k}" ${k === escolhida ? 'selected' : ''}>${esc(o.r)}${o.r === atual ? ' (atual)' : ''}</option>`).join('')}</select>
+    <p class="mut mini">As fotos que já subiram são movidas para a nova pasta.</p>`;
+  const pronto = modal(html, [{ t: 'Cancelar', v: null, c: 'cinza' }, { t: 'Enviar para esta pasta', v: true }]);
+  const sel = document.getElementById('tp-sel'); if (sel) sel.onchange = () => { escolhida = +sel.value; };
+  if (!await pronto) return null;
+  const o = opts[escolhida];
+  try {
+    const r = await api('/api/uploads/trocar-pasta', { body: { id, link: o.l } });
+    upUlt = ''; uploadsAtualiza();
+    toast(r.movendo ? `Movendo ${fmtNum(r.movendo)} foto(s) já enviadas para ${r.destino}…` : `Envio trocado para ${r.destino}.`);
+    return o.r;
+  } catch (e) { alertaErro('Trocar pasta', e.message); return null; }
+}
+
 // ---------- DESCARREGAMENTO (assistente passo a passo) ----------
 const PASSOS = ['Origem', 'Fotógrafo', 'Destino', 'Copiando', 'Finalizar'];
 async function vDescarregar() {
@@ -643,9 +672,7 @@ async function vDescarregar() {
   st.pastas_local.forEach(p => optsDest.push({ r: p.nome, p: p.caminho }));
   if (!S.sel.destR || !optsDest.concat([{ r: 'Escolher pasta personalizada...' }]).some(o => o.r === S.sel.destR)) { S.sel.destR = optsDest[0].r; S.sel.destP = optsDest[0].p; }
   if (sv) { S.sel.destR = optsDest[0].r; S.sel.destP = optsDest[0].p; }
-  const optsDrive = []; const dfs = sv ? (sv.drive_folders && sv.drive_folders.length ? sv.drive_folders : (sv.drive_link ? [{ link: sv.drive_link, nome: sv.drive_nome || 'Configurada' }] : [])) : [];
-  dfs.forEach(d => optsDrive.push({ r: 'Pasta do Servir: ' + d.nome, l: d.link }));
-  optsDrive.push({ r: 'Raiz do Google Drive (Padrão)', l: '' }); st.pastas_drive.forEach(p => optsDrive.push({ r: p.nome, l: p.link }));
+  const optsDrive = opcoesDrive(st);
   if (!S.sel.drive || !optsDrive.some(o => o.r === S.sel.drive)) S.sel.drive = optsDrive[0].r;
   if (sv && W.step === 5 && !S.sel.driveManual && S.sel.cat && S.sel.cat !== 'Raiz (Nenhuma)') {   // sugere a pasta do Drive da categoria usada
     const sug = optsDrive.map(o => o.r).filter(r => r.startsWith(`Pasta do Servir: ${S.sel.cat} `)).sort().pop(); if (sug) S.sel.drive = sug;
@@ -780,7 +807,11 @@ async function vDescarregar() {
         const porDia = (modo === 'novas' ? plano.dias_novas : plano.dias_todas) || [];
         let dias = [];
         if (porDia.length > 1) { dias = await escolherDias(porDia); if (dias === null) return; }
-        const temRaw = modo === 'novas' ? plano.tem_raw_novas : plano.tem_raw;
+        // fotos tiradas em RAW + JPEG ao mesmo tempo: leva so um formato (o voluntario escolhe)
+        const fmts = (modo === 'novas' ? plano.formatos_novas : plano.formatos_todas) || { raw: 0, pares: 0 };
+        let formato = 'todos';
+        if (fmts.pares > 0) { formato = await escolherFormato(fmts.pares); if (formato === null) return; }
+        const temRaw = formato === 'jpeg' ? fmts.raw > fmts.pares : (modo === 'novas' ? plano.tem_raw_novas : plano.tem_raw);
         let converter_raw = false;
         if (temRaw && plano.pode_converter_raw) {
           const r = await modal(`<h2>Fotos em RAW</h2>${esc('Há fotos em RAW (.cr3, .cr2, .nef, .arw) entre as selecionadas.\n\nTransformar em JPEG? Os JPEGs saem na resolução total e, no computador, fica só o JPEG. O cartão não é alterado.')}`,
@@ -788,7 +819,7 @@ async function vDescarregar() {
           if (r === null) return;
           converter_raw = r;
         } else if (temRaw && !await confirmar('Fotos em RAW', 'Há fotos em RAW (.cr3, .cr2, .nef, .arw) nas pastas selecionadas.\n\nElas serão copiadas no formato original. Continuar?')) return;
-        await api('/api/transferencia/iniciar', { body: { ...body, modo, converter_raw, dias } });
+        await api('/api/transferencia/iniciar', { body: { ...body, modo, converter_raw, dias, formato } });
         W.fotografo = nomeFot(); W.recemIniciado = true;
         ir_(4);
       } catch (e) { toast(e.message, true); }
@@ -960,7 +991,8 @@ async function vDescarregar() {
       try { r = await api('/api/upload/iniciar', { body: { link: o ? o.l : '' } }); }
       catch (e) { alertaErro('Envio ao Drive', e.message); setTimeout(() => { btn.disabled = false; }, 1500); return; }
       // o envio ja esta na fila: a confirmacao cobre a tela e, por baixo, o proximo voluntario comeca do cartao
-      const fim = confirmacaoEnvio(r && r.ignoradas ? `${fmtNum(r.ignoradas)} foto(s) já enviadas ou em envio foram puladas.` : '');
+      const fim = confirmacaoEnvio(r && r.ignoradas ? `${fmtNum(r.ignoradas)} foto(s) já enviadas ou em envio foram puladas.` : '',
+        r && { id: r.id, pasta: o ? o.r : '', opts: optsDrive });
       uploadsAtualiza();
       try { await liberarParaProximo(); } catch (e) { toast(e.message, true); }
       await fim;
@@ -983,16 +1015,18 @@ async function liberarParaProximo() {
 
 // tela grande de sucesso: some sozinha em alguns segundos, ou no botao. O envio segue no painel discreto.
 const ENVIO_OK_MS = 5000;
-function confirmacaoEnvio(extra) {
+// envio: {id, pasta, opts} do envio recem-criado: a tela mostra para onde vai e deixa trocar a pasta ou cancelar
+function confirmacaoEnvio(extra, envio) {
   return new Promise(res => {
     const bg = document.createElement('div'); bg.className = 'modal-bg carregando envio-ok';
     bg.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="ok-tit" aria-describedby="ok-sub">
       ${mascote('feliz', 84)}
       <h2 id="ok-tit" class="ok">${ic('ok', 'desenha')}Fotos descarregadas com sucesso!</h2>
       <p class="ok-sub" id="ok-sub">Suas fotos estão sendo enviadas pro Drive.</p>
+      ${envio ? `<p class="ok-pasta">Enviando para: <b id="ok-pasta">${esc(envio.pasta)}</b></p>` : ''}
       ${extra ? `<p class="mut mini">${esc(extra)}</p>` : ''}
       <p class="mut mini ok-conta" id="ok-conta" aria-live="polite"></p>
-      <div class="btns"><button data-foco>Próximo voluntário</button></div></div>`;
+      <div class="btns">${envio ? `<button class="cinza" id="ok-trocar">${ic('pasta')}Trocar pasta</button><button class="cinza" id="ok-cancelar">${ic('parar')}Cancelar envio</button>` : ''}<button data-foco id="ok-prox">Próximo voluntário</button></div></div>`;
     $modal.appendChild(bg);
     const caixa = bg.querySelector('.modal');
     let foi = false, t = null;
@@ -1005,10 +1039,35 @@ function confirmacaoEnvio(extra) {
       if (!s) fim();
     };
     tick(); t = setInterval(tick, 250);
-    bg.querySelector('button').onclick = fim;
+    // mexeu no envio: para a contagem (a tela so fecha no botao)
+    const segurar = () => { clearInterval(t); if (conta) conta.textContent = ''; };
+    bg.querySelector('#ok-prox').onclick = fim;
+    if (envio) {
+      const bt = bg.querySelector('#ok-trocar'), bc = bg.querySelector('#ok-cancelar'), sub = bg.querySelector('#ok-sub');
+      bt.onclick = async () => {
+        segurar();
+        const nova = await trocarPastaEnvio(envio.id, envio.opts, envio.pasta);
+        if (nova) { envio.pasta = nova; bg.querySelector('#ok-pasta').textContent = nova; sub.textContent = 'Pasta trocada: as fotos vão para a nova pasta.'; }
+      };
+      bc.onclick = async () => {
+        segurar();
+        if (!await confirmar('Cancelar o envio', 'As fotos param de subir para o Drive. As que já subiram ficam lá.\n\nPara mandar para outra pasta, use "Trocar pasta".', 'Cancelar envio', 'Voltar', true)) return;
+        try {
+          await api('/api/uploads/parar', { body: { id: envio.id } }); upUlt = ''; uploadsAtualiza();
+          sub.textContent = 'Envio cancelado. As fotos continuam no computador.'; bt.disabled = bc.disabled = true;
+        } catch (e) { toast(e.message, true); }
+      };
+    }
     dialogo(bg, fim);
     confete(caixa);
   });
+}
+
+// camera salvando RAW + JPEG de cada foto: o voluntario escolhe qual formato levar.
+// Devolve 'jpeg', 'raw', 'todos' ou null se cancelar. Foto que so existe num formato vai sempre.
+function escolherFormato(pares) {
+  return modal(`<h2>Fotos em RAW e JPEG</h2>${esc(`${fmtNum(pares)} foto(s) foram tiradas em RAW e em JPEG ao mesmo tempo.\n\nQual formato descarregar? O cartão não é alterado.`)}`,
+    [{ t: 'Cancelar', v: null, c: 'cinza' }, { t: 'Os dois', v: 'todos', c: 'cinza' }, { t: 'Só RAW', v: 'raw', c: 'cinza' }, { t: 'Só JPEG', v: 'jpeg' }]);
 }
 
 // cartao com fotos de dias diferentes: lista cada dia (miniatura, data e quantidade) e sugere so o mais recente.
@@ -2166,15 +2225,18 @@ function uploadsDesenha(lista) {
     if (!el) {
       el = document.createElement('div'); el.id = id;
       el.innerHTML = `<div class="uprow"><span><i class="st"></i><b></b></span><span class="mini numeros"></span></div><progress max="1"></progress><div class="upfiles"></div>
-        <div class="up-pe"><span class="mini mut msg"></span><button class="pq cinza up-parar" title="Parar este envio">${ic('parar')}Parar</button></div>`;
+        <div class="up-pe"><span class="mini mut msg"></span><span class="up-acoes"><button class="pq cinza up-trocar" title="Mandar este envio para outra pasta do Drive">${ic('pasta')}Trocar pasta</button><button class="pq cinza up-parar" title="Parar este envio">${ic('parar')}Parar</button></span></div>`;
       el.querySelector('.up-parar').onclick = () => pararEnvio(j.id, el.querySelector('b').textContent);
+      el.querySelector('.up-trocar').onclick = () => trocarPastaEnvio(j.id, null, el.dataset.destino);
     }
     el.querySelector('b').textContent = j.fotografo;
     if (caixa.children[pos] !== el) caixa.insertBefore(el, caixa.children[pos] || null);
     el.className = 'upjob ' + j.estado;
     const icone = j.estado === 'concluido' ? 'ok' : j.estado === 'erro' ? 'alerta' : j.estado === 'parado' ? 'parar' : j.estado === 'fila' ? 'relogio' : 'enviar';
     const bp = el.querySelector('.up-parar'), andando = j.estado === 'fila' || j.estado === 'rodando';
-    bp.classList.toggle('hidden', !andando); bp.disabled = !!j.parar; bp.lastChild.textContent = j.parar ? 'Parando…' : 'Parar';
+    bp.classList.toggle('hidden', !andando); bp.disabled = !!j.parar;
+    const bt = el.querySelector('.up-trocar'); el.dataset.destino = j.destino;
+    bt.classList.toggle('hidden', j.estado === 'erro' && !j.feitos); bt.disabled = !!j.movendo; bp.lastChild.textContent = j.parar ? 'Parando…' : 'Parar';
     const st = el.querySelector('.st'); if (st.dataset.ic !== icone) { st.dataset.ic = icone; st.innerHTML = ic(icone, 'st'); }
     el.querySelector('.numeros').textContent = `${j.feitos}/${j.total}`;
     el.querySelector('progress').value = j.progresso;
