@@ -651,7 +651,9 @@ input.chip-edita{width:auto;min-width:80px;padding:2px 6px;border-radius:6px;fon
 @keyframes m-respira{0%,100%{transform:none}50%{transform:scale(1.03)}}
 #uploads .uphead .mascote{margin:-4px 0 -2px}
 #uploads .up-pe{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#uploads .up-acoes{display:flex;gap:6px;flex-shrink:0}
+#uploads .up-pe{flex-wrap:wrap}
+#uploads .up-pe .msg{flex:1 1 160px}
+#uploads .up-acoes{display:flex;gap:6px;flex-shrink:0;margin-left:auto}
 #uploads .up-parar{flex:none;padding:4px 10px;font-size:.76rem}#uploads .up-parar .ic{width:13px;height:13px}
 #uploads .up-parar:hover:not(:disabled){color:var(--verm);border-color:rgba(255,90,71,.5)}
 #uploads .up-todos{padding-top:8px;border-top:1px solid var(--bord)}#uploads .up-todos button{width:100%}
