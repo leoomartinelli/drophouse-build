@@ -241,7 +241,10 @@ def _rodar(args, entrada=None):
             extra["creationflags"] = extra.get("creationflags", 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
         elif shutil.which("nice"):
             cmd = ["nice", "-n", "10", *cmd]
-    r = subprocess.run(cmd, input=entrada, capture_output=True, text=True, timeout=TEMPO_MAXIMO, **extra)
+    if entrada is None:
+        extra["stdin"] = subprocess.DEVNULL
+    r = subprocess.run(cmd, input=entrada, capture_output=True, timeout=TEMPO_MAXIMO, env=raw.ambiente_cli(),
+                       **raw.SAIDA_TEXTO, **extra)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout or "").strip()[-300:] or f"lightcraft-cli: código {r.returncode}")
     return r.stdout

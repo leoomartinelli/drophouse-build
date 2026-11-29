@@ -12,7 +12,22 @@ from .versao import RECURSOS
 
 NOME_CLI = "lightcraft-cli.exe" if os.name == "nt" else "lightcraft-cli"
 QUALIDADE = 92          # mesma qualidade padrao da exportacao do LightCraft
-TEMPO_MAXIMO = 300      # segundos por foto (uma foto de 60 MP leva ~10 s)
+TEMPO_MAXIMO = 120      # segundos por foto (uma foto de 60 MP leva ~10 s): passou disso, travou
+
+
+def ambiente_cli():
+    """Ambiente do lightcraft-cli: sem placa de video (LIGHTCRAFT_GPU_BACKEND=off).
+
+    Em PCs com Windows a abertura da placa de video (DX12/Vulkan) podia travar o conversor e o descarregamento
+    ficava parado em "0 de N"; no processador a conversao e tao rapida quanto (cada chamada abre e fecha o motor).
+    Quem definir LIGHTCRAFT_GPU_BACKEND no sistema continua mandando."""
+    amb = dict(os.environ)
+    amb.setdefault("LIGHTCRAFT_GPU_BACKEND", "off")
+    return amb
+
+
+# o lightcraft-cli escreve em UTF-8 (ex.: "4288×2844"); sem isso o Windows le na codificacao local
+SAIDA_TEXTO = {"text": True, "encoding": "utf-8", "errors": "replace"}
 
 
 def localizar_cli():
@@ -65,7 +80,8 @@ def converter(raw, destino, marca=None):
     parcial = jpg[:-4] + ".convertendo.jpg"   # so vira o nome final depois de conferido
     try:
         r = subprocess.run([cli, "render", raw, "-o", parcial, "--quality", str(QUALIDADE)],
-                           capture_output=True, text=True, timeout=TEMPO_MAXIMO, **core.SEM_JANELA)
+                           capture_output=True, timeout=TEMPO_MAXIMO, env=ambiente_cli(),
+                           stdin=subprocess.DEVNULL, **SAIDA_TEXTO, **core.SEM_JANELA)
         if r.returncode != 0 or not _jpeg_valido(parcial):
             raise RuntimeError((r.stderr or r.stdout or "").strip()[-400:] or f"codigo {r.returncode}")
         st = os.stat(raw)
