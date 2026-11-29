@@ -499,7 +499,11 @@ async function vHome() {
      <label for="f-dl">Pastas do Google Drive (opcional)${contador(f.drives.length)}</label>
      <input type="text" id="f-dl" placeholder="Link da pasta do Drive">
      <div class="row" style="margin-top:8px"><input type="text" id="f-dn" aria-label="Nome da pasta do Drive (opcional)" placeholder="Nome (opcional)"><button class="fix" id="a-dr">Adicionar</button></div>
-     ${f.drives.map((d, i) => `<div class="item"><span class="t">${esc(d.nome)}${d.auto ? ' <span class="chip mini">criada automaticamente</span>' : ''}<br><span class="mut mini">${esc(d.link)}</span></span><button class="verm pq" data-rd="${i}">Remover</button></div>`).join('')}
+     ${f.drives.map((d, i) => `<div class="item"><span class="t">${esc(d.nome)}${d.auto ? ' <span class="chip mini">criada automaticamente</span>' : ''}<br><span class="mut mini">${esc(d.link)}</span>${!d.auto && f.pastas.length ? `
+       <span class="rotulo mini" style="margin:8px 0 0">Categorias neste Drive</span><span class="chips" style="margin:4px 0 0">${f.pastas.map(c => { const on = !d.categorias || d.categorias.includes(c);
+         return `<button type="button" class="chip mini ${on ? 'sel' : ''}" aria-pressed="${on}" data-dc="${i}" data-cat="${esc(c)}">${on ? ic('ok') : ''}${esc(c)}</button>`; }).join('')}</span>` : ''}</span><button class="verm pq" data-rd="${i}">Remover</button></div>`).join('')}
+     ${(() => { const bases = f.drives.filter(d => !d.auto), sem = bases.length ? f.pastas.filter(c => !bases.some(d => !d.categorias || d.categorias.includes(c))) : [];
+       return sem.length ? `<p class="mini warn">Sem pasta do Drive: ${sem.map(esc).join(', ')}. Marque em qual Drive cada uma vai.</p>` : ''; })()}
      <label class="check"><input type="checkbox" id="f-cdrive" ${f.criarDrive ? 'checked' : ''}><span>Criar as pastas de categoria dentro do Drive</span></label>
      <label for="p-local">Pasta local do evento (opcional)</label>
      <div class="row"><div class="campo-lido ${f.local ? '' : 'sem-valor'}" title="${esc(f.local)}">${f.local ? ic('pasta') + `<span>${caminhoHtml(encurtaCaminho(f.local))}</span>` : 'Padrão: pasta do aplicativo'}</div>${f.local ? `<button class="fix cinza so-ic" id="l-limpa" title="Voltar para a pasta padrão" aria-label="Voltar para a pasta padrão">${ic('x')}</button>` : ''}<button class="fix cinza" id="p-local">Procurar</button></div>
@@ -551,6 +555,12 @@ async function vHome() {
   qa('[data-rv]').forEach(b => b.onclick = () => { ler(); f.voluntarios.splice(b.dataset.rv, 1); vHome(); });
   qa('[data-rp]').forEach(b => b.onclick = () => { ler(); f.pastas.splice(b.dataset.rp, 1); vHome(); });
   qa('[data-rd]').forEach(b => b.onclick = () => { ler(); f.drives.splice(b.dataset.rd, 1); vHome(); });
+  // categoria x pasta do Drive: cada categoria so e criada nas pastas do Drive marcadas (ex.: GHS so no Drive do GHS)
+  qa('[data-dc]').forEach(b => b.onclick = () => {
+    ler(); const d = f.drives[b.dataset.dc], c = b.dataset.cat, atuais = d.categorias || [...f.pastas];
+    d.categorias = atuais.includes(c) ? atuais.filter(x => x !== c) : f.pastas.filter(x => x === c || atuais.includes(x));
+    vHome();
+  });
   q('#p-local').onclick = async () => { ler(); const p = await escolherPasta('Pasta local do evento', f.local); if (p) { f.local = p; vHome(); } };
   if (q('#l-limpa')) q('#l-limpa').onclick = () => { ler(); f.local = ''; vHome(); };
   q('#b-salvar').onclick = async () => {
