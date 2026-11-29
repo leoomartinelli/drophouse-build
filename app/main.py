@@ -19,7 +19,7 @@ app = FastAPI(title="DropHouse")
 # Endpoints publicos na rede local (protocolo Lider/Auxiliar). Todo o resto so aceita a propria maquina,
 # a menos que ALLOW_REMOTE_UI=1.
 # /painel e /painel/dados: painel de acompanhamento aberto pelo QR code (somente leitura); /atividade: status do PC
-ROTAS_LAN = {"/preset", "/stats", "/register", "/finalize", "/numeracao", "/atividade", "/painel", "/painel/dados"}
+ROTAS_LAN = {"/preset", "/stats", "/register", "/finalize", "/servir-atualizado", "/numeracao", "/atividade", "/painel", "/painel/dados"}
 # url: pagina da release para baixar (executavel); sem url = atualizacao via git (codigo-fonte)
 UPDATE = {"disponivel": False, "msg": "", "url": ""}
 
@@ -196,6 +196,7 @@ def editar_servir(sid: str, dados: dict = Body(...)):
             core.criar_estrutura_servir(dias[i])
             if E.active_servir and E.active_servir.get("id") == sid:
                 E.active_servir = dias[i]
+                lan.avisar_auxiliares()       # nome/link do Drive e categorias novos chegam nos outros PCs
             return dias[i]
     erro("Servir não encontrado.", 404)
 
@@ -255,6 +256,7 @@ def _registrar_pastas_drive(sid, resultado):
         core.salvar_dias(dias)
         if E.active_servir and E.active_servir.get("id") == sid:
             E.active_servir = d
+            lan.avisar_auxiliares()
         return d
     return None
 
@@ -861,6 +863,19 @@ def lan_numeracao(d: dict = Body(...)):
         return Response(status_code=400)
     inicio = core.reservar_numeracao(raiz, chave, fot, qtd, d.get("maximo_local", 0))
     return {"inicio": inicio}
+
+
+@app.post("/servir-atualizado")
+def lan_servir_atualizado():
+    """O lider avisa que o Servir mudou. Nao confia no corpo do pedido: busca os dados no lider que este PC ja
+    conhece (outro computador da rede nao consegue trocar o Servir daqui)."""
+    def buscar():
+        try:
+            lan.atualizar_do_lider()
+        except Exception as e:
+            print(f"Nao foi possivel atualizar o Servir pelo lider: {type(e).__name__}")
+    threading.Thread(target=buscar, daemon=True).start()
+    return {"status": "ok"}
 
 
 @app.post("/finalize")

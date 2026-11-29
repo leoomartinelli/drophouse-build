@@ -2322,6 +2322,17 @@ function bannerAtualizacao(a) {
     (a.estado === 'manual' && a.url ? ' <button id="atu-baixar">' + ic('baixar') + 'Baixar</button>' : '');
   const b = $atu.querySelector('#atu-baixar'); if (b) b.onclick = () => window.open(a.url, '_blank');
 }
+// PC auxiliar: o lider mudou o Servir (nome/link das pastas do Drive, categorias). Redesenha com os dados novos,
+// mas sem atrapalhar quem esta digitando, escolhendo numa lista ou com uma janela aberta: nesse caso espera.
+function servirMudou(st) {
+  const antes = S.st && S.st.active_servir, agora = st.active_servir;
+  if (!antes || !agora || antes.id !== agora.id || JSON.stringify(antes) === JSON.stringify(agora)) return;
+  const ocupado = document.querySelector('.modal-bg') || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+  if (ocupado || (S.view === 'descarregar' && S.wiz && S.wiz.step === 4)) return;   // tenta de novo no proximo ciclo
+  S.st = { ...S.st, active_servir: agora };
+  if (S.view === 'descarregar') render();       // na tela inicial o formulario pode ter texto digitado: so na proxima abertura
+}
+
 async function vigiaAtualizacao() {
   if (S.encerrado) return;
   try {
@@ -2331,6 +2342,7 @@ async function vigiaAtualizacao() {
       return location.reload();
     }
     verVista = st.versao; instalando = st.atualizacao && st.atualizacao.estado === 'instalando';
+    servirMudou(st);
     bannerAtualizacao(st.atualizacao);
     if (semConexao) { semConexao = false; render(); }  // o programa voltou (mesma versao, se a instalacao falhou)
   } catch (e) {
