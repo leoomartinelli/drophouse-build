@@ -651,6 +651,9 @@ input.chip-edita{width:auto;min-width:80px;padding:2px 6px;border-radius:6px;fon
 @keyframes m-respira{0%,100%{transform:none}50%{transform:scale(1.03)}}
 #uploads .uphead .mascote{margin:-4px 0 -2px}
 #uploads .up-pe{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#uploads .up-pe{flex-wrap:wrap}
+#uploads .up-pe .msg{flex:1 1 160px}
+#uploads .up-acoes{display:flex;gap:6px;flex-shrink:0;margin-left:auto}
 #uploads .up-parar{flex:none;padding:4px 10px;font-size:.76rem}#uploads .up-parar .ic{width:13px;height:13px}
 #uploads .up-parar:hover:not(:disabled){color:var(--verm);border-color:rgba(255,90,71,.5)}
 #uploads .up-todos{padding-top:8px;border-top:1px solid var(--bord)}#uploads .up-todos button{width:100%}
@@ -680,7 +683,9 @@ body.pausado .mascote *,body.pausado .simbolo *,body.pausado .wordmark,body.tela
 .envio-ok .ok-sub{font-size:1.08rem;margin:0}
 .envio-ok .ok-conta{min-height:1.2em}
 .envio-ok .btns{justify-content:center;width:100%;margin-top:8px}
-.envio-ok .btns button{min-width:220px}
+.envio-ok .btns{flex-wrap:wrap;gap:8px}
+.envio-ok .btns #ok-prox{min-width:220px;flex-basis:100%}
+.envio-ok .ok-pasta{margin:2px 0 0}
 /* cartao com fotos de dias diferentes: um dia por linha (miniatura, data, quantidade); o mais recente em destaque.
    As caixas de marcar so aparecem em "Escolher quais datas" */
 .dias-modal{white-space:normal}

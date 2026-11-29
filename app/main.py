@@ -452,8 +452,8 @@ def iniciar_transferencia(d: dict = Body(...)):
     try:
         return transfer.iniciar(fot, d["destino_base"], d["pastas"], d.get("categoria", "Raiz (Nenhuma)"),
                                 d.get("subpasta", True), d.get("modo", "novas"), bool(d.get("converter_raw")),
-                                [str(x) for x in d.get("dias") or []])
-    except RuntimeError as e:
+                                [str(x) for x in d.get("dias") or []], str(d.get("formato") or "todos"))
+    except (RuntimeError, ValueError) as e:
         erro(str(e))
 
 
@@ -719,6 +719,18 @@ def parar_uploads(d: dict = Body(default={})):
     if not drive.parar_envio(d.get("id")):
         erro("Não há envio em andamento para parar.")
     return {"ok": True}
+
+
+@app.post("/api/uploads/trocar-pasta")
+def trocar_pasta_upload(d: dict = Body(...)):
+    """Mandou para a pasta errada: {"id": n, "link": pasta nova} (link vazio = raiz). O que falta sobe na nova
+    pasta e o que ja subiu e movido para ela."""
+    try:
+        return drive.trocar_pasta(int(d.get("id")), str(d.get("link") or ""))
+    except (TypeError, ValueError):
+        erro("Envio inválido.")
+    except RuntimeError as e:
+        erro(str(e))
 
 
 @app.post("/api/uploads/limpar")

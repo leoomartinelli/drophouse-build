@@ -335,10 +335,14 @@ def _enfileirar(creds, folder_id, destino_nome, todos, fotografo):
         _em_envio.update(arquivos)
         _contador += 1
         job = {"id": _contador, "fotografo": fotografo or "Fotógrafo", "total": len(arquivos), "feitos": 0,
-               "progresso": 0, "erros": 0, "estado": "fila", "destino": destino_nome, "atuais": [],
-               "msg": "Na fila de envio...", "servir_id": (E.active_servir or {}).get("id")}
+               "progresso": 0, "erros": 0, "estado": "fila", "destino": destino_nome, "pasta_id": folder_id,
+               "atuais": [], "msg": "Na fila de envio...", "servir_id": (E.active_servir or {}).get("id")}
         E.uploads.append(job)
         del E.uploads[:-20]  # mantem so os 20 mais recentes
+        _contextos[job["id"]] = {"creds": creds, "raiz": raiz, "folder_id": folder_id, "ids": {},
+                                 "lock": threading.Lock()}
+        for velho in [k for k in _contextos if k not in {j["id"] for j in E.uploads}]:
+            del _contextos[velho]
         _fila.put((job, creds, folder_id, arquivos, raiz))
         if not _worker_ativo:
             _worker_ativo = True
@@ -363,7 +367,7 @@ def iniciar_upload(link_pasta, fotografo=""):
     todos = list(E.arquivos_transferidos)  # copia: o proximo fotografo pode trocar a lista global
     job, ignoradas = _enfileirar(creds, folder_id, destino_nome, todos, fotografo)
     _marcar_tempo_ate_envio()
-    return {"id": job["id"], "total": job["total"], "ignoradas": ignoradas}
+    return {"id": job["id"], "total": job["total"], "ignoradas": ignoradas, "destino": destino_nome}
 
 
 def iniciar_upload_separado(grupos, fotografo="", antes_de_enviar=None):
@@ -392,6 +396,65 @@ def iniciar_upload_separado(grupos, fotografo="", antes_de_enviar=None):
         raise RuntimeError("Estas fotos já foram enviadas (ou estão sendo enviadas) para as pastas escolhidas.")
     _marcar_tempo_ate_envio()
     return {"envios": envios, "total": sum(e["total"] for e in envios), "ignoradas": ignoradas}
+
+
+# por envio: pasta atual e o id no Drive de cada foto ja enviada (para "Trocar pasta" mover o que ja subiu)
+_contextos = {}
+
+
+def _mover(svc, arquivo_id, pasta_id):
+    """Move um arquivo do Drive para outra pasta (tira de todas as pastas em que esta)."""
+    pais = svc.files().get(fileId=arquivo_id, fields='parents').execute().get('parents') or []
+    if pais == [pasta_id]:
+        return
+    svc.files().update(fileId=arquivo_id, addParents=pasta_id, removeParents=','.join(pais), fields='id').execute()
+
+
+def trocar_pasta(job_id, link_pasta):
+    """"Mandou para a pasta errada": o envio passa a ir para a nova pasta. As fotos que ainda nao subiram ja vao
+    para ela e as que ja subiram sao movidas no Drive (em segundo plano). Vale tambem depois do envio terminar."""
+    job = next((j for j in E.uploads if j["id"] == job_id), None)
+    ctx = _contextos.get(job_id)
+    if not job or not ctx:
+        raise RuntimeError("Este envio não existe mais. Envie as fotos de novo pela tela do descarregamento.")
+    if job.get("movendo"):
+        raise RuntimeError("As fotos deste envio ainda estão sendo movidas. Aguarde um instante.")
+    folder_id, destino_nome = _destino(_credenciais() or ctx["creds"], link_pasta)
+    with ctx["lock"]:
+        if folder_id == ctx["folder_id"]:
+            raise RuntimeError(f"Este envio já vai para {destino_nome}.")
+        ctx["folder_id"] = folder_id
+        ja = dict(ctx["ids"])
+        job.update(destino=destino_nome, pasta_id=folder_id, movendo=bool(ja))
+        if job["estado"] in ("fila", "rodando") and not job.get("parar"):
+            job["msg"] = f"Pasta trocada: enviando para {destino_nome}."
+
+    def mover_ja_enviadas():
+        svc, movidas, falhas = build('drive', 'v3', credentials=ctx["creds"]), [], 0
+        for caminho, arquivo_id in ja.items():
+            try:
+                _mover(svc, arquivo_id, folder_id)
+                movidas.append(caminho)
+            except Exception as e:
+                falhas += 1
+                print(f"Erro ao mover {os.path.basename(caminho)} no Drive: {e}")
+        if ctx["raiz"] and movidas:
+            try:
+                core.marcar_enviados(ctx["raiz"], movidas, folder_id)
+            except Exception as e:
+                print(f"Erro ao registrar envios ao Drive: {e}")
+        with ctx["lock"]:
+            job["movendo"] = False
+            if job["estado"] not in ("fila", "rodando"):
+                ok = job["feitos"] - job["erros"]
+                job["msg"] = f"{ok} de {job['total']} fotos em {destino_nome} (pasta trocada)."
+            if falhas:
+                job["msg"] += f" {falhas} foto(s) não puderam ser movidas: veja no Drive."
+    if ja:
+        threading.Thread(target=mover_ja_enviadas, daemon=True).start()
+    elif job["estado"] not in ("fila", "rodando"):
+        job["msg"] = f"Nenhuma foto tinha subido. Envie de novo para {destino_nome}."
+    return {"destino": destino_nome, "movendo": len(ja)}
 
 
 def parar_envio(job_id=None):
@@ -423,7 +486,8 @@ def _worker():
 
 
 def _enviar(job, creds, folder_id, arquivos, raiz=None):
-    lock = threading.Lock()
+    ctx = _contextos.get(job["id"]) or {"folder_id": folder_id, "ids": {}, "lock": threading.Lock()}
+    lock = ctx["lock"]
     pendentes = []   # enviados com sucesso e ainda nao gravados em .enviados_drive.json
 
     def registrar(caminho=None, forcar=False):
@@ -437,7 +501,7 @@ def _enviar(job, creds, folder_id, arquivos, raiz=None):
             lote = pendentes[:]
             del pendentes[:]
         try:
-            core.marcar_enviados(raiz, lote, folder_id)
+            core.marcar_enviados(raiz, lote, ctx["folder_id"])   # a pasta pode ter sido trocada no meio
         except Exception as e:
             print(f"Erro ao registrar envios ao Drive: {e}")
     total = job["total"]
@@ -462,9 +526,11 @@ def _enviar(job, creds, folder_id, arquivos, raiz=None):
                 if not hasattr(local, "svc"):
                     local.svc = build('drive', 'v3', credentials=creds)
                 svc = local.svc
+                with lock:
+                    alvo = ctx["folder_id"]          # "Trocar pasta" vale ja para a proxima foto
                 meta = {'name': nome}
-                if folder_id != 'root':
-                    meta['parents'] = [folder_id]
+                if alvo != 'root':
+                    meta['parents'] = [alvo]
                 ext = os.path.splitext(nome)[1].lower()
                 mime = 'image/x-raw' if ext in core.EXT_RAW else _MIME.get(ext, 'application/octet-stream')
                 req = svc.files().create(body=meta, media_body=MediaFileUpload(caminho, mimetype=mime, resumable=True),
@@ -473,6 +539,11 @@ def _enviar(job, creds, folder_id, arquivos, raiz=None):
                 while resp is None:
                     _, resp = req.next_chunk()
                 enviado = True
+                with lock:
+                    ctx["ids"][caminho] = resp.get('id')
+                    atual = ctx["folder_id"]
+                if atual != alvo and resp.get('id'):   # trocaram a pasta enquanto esta foto subia
+                    _mover(svc, resp['id'], atual)
             except Exception as e:
                 print(f"Erro ao enviar {nome}: {e}")
                 local.__dict__.pop("svc", None)    # conexao pode ter caido: a proxima foto abre uma nova
