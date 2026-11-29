@@ -58,6 +58,7 @@ def _escutar(gen):
                 ultimo_registro = time.time()
                 try:
                     registrar_no_lider()
+                    atualizar_do_lider()     # o lider avisa quando muda; isto cobre um aviso que se perdeu
                 except Exception as e:
                     print(f"Lider sem resposta ao registrar: {type(e).__name__}")
             time.sleep(2.0)
@@ -122,6 +123,47 @@ def sincronizar_com_lider():
     preset = r.json()
     core.ativar_servir(preset)
     return preset
+
+
+# campos do Servir que vem do lider; o resto (ex.: pasta local deste PC) e de cada computador
+CAMPOS_DO_LIDER = ("nome", "voluntarios", "pastas_predefinidas", "drive_folders", "drive_link", "drive_nome",
+                   "drive_criar_categorias")
+
+
+def atualizar_do_lider():
+    """Auxiliar: busca o Servir no lider e aplica o que mudou (pastas do Drive com nome e link, categorias,
+    voluntarios). So vale para o mesmo Servir; trocar de Servir continua sendo pelo "Sincronizar".
+    Nao reinicia nada: uma copia ou um envio em andamento seguem como estao. Devolve True se mudou algo."""
+    atual = E.active_servir
+    if E.network_mode != "auxiliar" or not E.lider_detectado or not atual:
+        return False
+    r = requests.get(f"http://{E.lider_detectado['ip']}:{E.lider_detectado['port']}/preset", timeout=3.0)
+    if r.status_code != 200:
+        return False
+    novo = r.json()
+    if not isinstance(novo, dict) or str(novo.get("id")) != str(atual.get("id")):
+        return False
+    mudou = {k: novo.get(k) for k in CAMPOS_DO_LIDER if k in novo and novo.get(k) != atual.get(k)}
+    if not mudou or E.active_servir is not atual:
+        return False
+    E.active_servir = {**atual, **mudou}
+    if "pastas_predefinidas" in mudou or "nome" in mudou:
+        core.criar_estrutura_servir(E.active_servir)     # pastas das categorias novas ou renomeadas
+    return True
+
+
+def avisar_auxiliares():
+    """Lider: o Servir ativo mudou; cada auxiliar busca a versao nova (em segundo plano, sem travar a tela)."""
+    if E.network_mode != "lider" or not E.auxiliar_stations:
+        return
+
+    def avisar():
+        for ip, info in list(E.auxiliar_stations.items()):
+            try:
+                requests.post(f"http://{ip}:{info['port']}/servir-atualizado", timeout=2.0)
+            except Exception as e:
+                print(f"Auxiliar {info.get('nome')} nao recebeu o aviso de Servir alterado: {type(e).__name__}")
+    threading.Thread(target=avisar, daemon=True).start()
 
 
 def numero_inicial(raiz, base_fotografo, fotografo, quantidade):
