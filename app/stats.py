@@ -67,6 +67,41 @@ def extrair_camera_e_lente(caminho):
     return camera, lente
 
 
+SEM_CATEGORIA = "Sem categoria"
+
+
+def _e_pasta_de_fotografo(raiz, nome, descarregamentos, voluntarios):
+    """Na raiz do Servir ficam as pastas de categoria ('Voltz 2026-10-08') e tambem as dos fotografos que descarregaram
+    sem categoria ("Varias categorias", ou Servir sem pastas). Categoria de versao antiga pode nao ter data no nome."""
+    if core.sem_data(nome) != nome:
+        return False
+    if nome in descarregamentos or nome.strip().lower() in voluntarios:
+        return True
+    return any(f.lower().endswith(core.EXT_TODAS) for f in os.listdir(os.path.join(raiz, nome)))
+
+
+def _estatisticas_fotografo(raiz, fdir, enviados, descarregamentos):
+    total, no_drive, cams, lentes = 0, 0, set(), set()
+    for root, _, files in core.andar(fdir):
+        for nome in files:
+            if nome.lower().endswith(core.EXT_TODAS):
+                total += 1
+                if core._chave_arquivo(raiz, os.path.join(root, nome)) in enviados:
+                    no_drive += 1
+                if nome.lower().endswith(core.EXT_IMG):
+                    cam, len_ = camera_e_lente(os.path.join(root, nome))
+                    if cam != "Desconhecida":
+                        cams.add(cam)
+                    if len_ != "Desconhecida":
+                        lentes.add(len_)
+    reg = descarregamentos.get(core._chave_arquivo(raiz, fdir), {})
+    return {"nome_fotografo": os.path.basename(fdir), "total_fotos": total, "enviadas_drive": no_drive,
+            "descarregadas": max(reg.get("fotos", 0), total),
+            "segundos": reg.get("segundos", 0),
+            "descarregamentos": reg.get("eventos", []),
+            "cameras": list(cams), "lentes": list(lentes)}
+
+
 def obter_estatisticas_locais():
     if not E.active_servir:
         return []
@@ -76,36 +111,22 @@ def obter_estatisticas_locais():
         return []
     enviados = core.carregar_enviados(raiz)
     descarregamentos = core.carregar_descarregamentos(raiz)
+    voluntarios = {v.strip().lower() for v in E.active_servir.get("voluntarios", [])}
     for cat in os.listdir(raiz):
         cat_dir = os.path.join(raiz, cat)
         if not os.path.isdir(cat_dir):
+            continue
+        if _e_pasta_de_fotografo(raiz, cat, descarregamentos, voluntarios):
+            categorias.setdefault(SEM_CATEGORIA, []).append(
+                _estatisticas_fotografo(raiz, cat_dir, enviados, descarregamentos))
             continue
         # a pasta no disco tem a data ('Voltz 2026-10-08'); o nome da categoria enviado e so 'Voltz'.
         # Dias diferentes do mesmo Servir caem na mesma categoria.
         destino_cat = categorias.setdefault(core.sem_data(cat), [])
         for fotog in os.listdir(cat_dir):
             fdir = os.path.join(cat_dir, fotog)
-            if not os.path.isdir(fdir):
-                continue
-            total, no_drive, cams, lentes = 0, 0, set(), set()
-            for root, _, files in core.andar(fdir):
-                for nome in files:
-                    if nome.lower().endswith(core.EXT_TODAS):
-                        total += 1
-                        if core._chave_arquivo(raiz, os.path.join(root, nome)) in enviados:
-                            no_drive += 1
-                        if nome.lower().endswith(core.EXT_IMG):
-                            cam, len_ = camera_e_lente(os.path.join(root, nome))
-                            if cam != "Desconhecida":
-                                cams.add(cam)
-                            if len_ != "Desconhecida":
-                                lentes.add(len_)
-            reg = descarregamentos.get(core._chave_arquivo(raiz, fdir), {})
-            destino_cat.append({"nome_fotografo": fotog, "total_fotos": total, "enviadas_drive": no_drive,
-                                    "descarregadas": max(reg.get("fotos", 0), total),
-                                    "segundos": reg.get("segundos", 0),
-                                    "descarregamentos": reg.get("eventos", []),
-                                    "cameras": list(cams), "lentes": list(lentes)})
+            if os.path.isdir(fdir):
+                destino_cat.append(_estatisticas_fotografo(raiz, fdir, enviados, descarregamentos))
     return [{"nome": n, "fotografos": f} for n, f in categorias.items()]
 
 
