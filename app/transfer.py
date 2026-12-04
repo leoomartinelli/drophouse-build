@@ -492,6 +492,7 @@ def iniciar(fotografo, destino_base, pastas, categoria, criar_subpasta, modo, co
     # resumo: origem, fotografo e destino ficam no status para a tela de concluido mostrar o que foi feito
     E.transfer = {"estado": "rodando", "progresso": 0, "total": len(arquivos), "feitos": 0,
                   "msg": "Copiando...", "destino": destino, "bytes_total": 0, "bytes_feitos": 0, "atual": "",
+                  "inicio_ts": time.time(),
                   "resumo": {"origem": E.drive_path, "pastas": list(pastas), "fotografo": fotografo,
                              "categoria": categoria, "destino": destino}}
     painel.copiando(fotografo)

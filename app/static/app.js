@@ -792,7 +792,7 @@ async function vDescarregar() {
 
   $app.innerHTML = `<div class="wrap">
   <div class="topbar"><div><h1>${sv ? esc(sv.nome) : 'Modo avulso'}</h1>${sv ? '<div class="mut mini">Dia do Servir ativo</div>' : ''}</div>
-   <div class="acts">${sv && st.rede.modo === 'lider' ? '<button class="pq cinza" id="b-qr">' + ic('celular') + 'Painel (QR)</button>' : ''}${sv ? '<button class="lar pq" id="b-raiz">' + ic('pasta') + 'Pasta do Servir</button><button class="verm pq" id="b-fin">' + ic('bandeira') + 'Finalizar Servir</button>' : ''}<button class="cinza pq" id="b-voltar">${ic('voltar')}Início</button></div></div>
+   <div class="acts">${sv && st.rede.modo === 'lider' ? '<button class="pq cinza" id="b-qr">' + ic('celular') + 'Painel (QR)</button>' : ''}${sv ? '<button class="lar pq" id="b-raiz">' + ic('pasta') + 'Pasta do Servir</button>' : ''}${sv && st.rede.modo === 'lider' ? '<button class="verm pq" id="b-fin">' + ic('bandeira') + 'Finalizar Servir</button>' : ''}<button class="cinza pq" id="b-voltar">${ic('voltar')}Início</button></div></div>
   ${stepper}
   ${resumos.map(r => `<div class="resumo"><span>${r.t}</span>${editavel ? `<button class="pq cinza" data-ed="${r.k}">Alterar</button>` : ''}</div>`).join('')}
   <div class="card passo">${corpo}</div></div>`;
@@ -807,8 +807,7 @@ async function vDescarregar() {
   };
   if (sv) {
     q('#b-raiz').onclick = () => api('/api/fs/abrir', { body: { path: S.sel.destP + '/' + sv.nome } }).catch(() => alerta('Informação', `A pasta raiz do servir '${sv.nome}' ainda não foi criada localmente.`));
-    q('#b-fin').onclick = () => finalizarServir();
-    if (st.rede.modo === 'lider') { q('#b-qr').onclick = mostrarQR; if (S.qr) { S.qr = false; mostrarQR(); } }
+    if (st.rede.modo === 'lider') { q('#b-fin').onclick = () => finalizarServir(); q('#b-qr').onclick = mostrarQR; if (S.qr) { S.qr = false; mostrarQR(); } }
   }
   S.qr = false;
   $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { W.step = +b.dataset.ed; vDescarregar(); });
@@ -1199,18 +1198,36 @@ function telaPreset(p) {
   return true;
 }
 
-async function finalizarServir(ignorar) {
-  if (!ignorar && !await confirmar('Finalizar Servir', 'Tem certeza que deseja finalizar este Servir e enviar todos os dados para o webhook?', 'Finalizar Servir', 'Cancelar')) return;
+// So o Lider finaliza, e so com os outros PCs livres. "desbloqueados": IPs que o lider liberou na mao.
+async function finalizarServir(ignorar, desbloqueados = [], confirmado) {
+  if (!confirmado && !await confirmar('Finalizar Servir', 'Tem certeza que deseja finalizar este Servir e enviar todos os dados para o webhook?', 'Finalizar Servir', 'Cancelar')) return;
   const b = document.getElementById('b-fin'); if (b) { b.disabled = true; b.textContent = 'Enviando...'; }
+  const voltaBotao = () => { if (b) { b.disabled = false; b.innerHTML = ic('bandeira') + 'Finalizar Servir'; } };
   try {
-    const r = await api('/api/servir/finalizar', { body: { ignorar_erros: !!ignorar } });
+    const r = await api('/api/servir/finalizar', { body: { ignorar_erros: !!ignorar, desbloqueados } });
+    if (r.status === 'bloqueado') {
+      voltaBotao();
+      const acao = await avisoBloqueado(r);
+      if (acao === 'verificar') return finalizarServir(ignorar, desbloqueados, true);
+      if (acao === 'desbloquear' && await confirmar('Desbloquear e finalizar?', `Confira antes se não tem ninguém usando: ${r.estacoes.map(e => e.nome).join(', ')}.\n\nEsses PCs serão desconectados do Servir. Fotos que ainda não foram descarregadas do cartão ficam de fora.`, 'Desbloquear e finalizar', 'Cancelar', true))
+        return finalizarServir(ignorar, [...desbloqueados, ...r.estacoes.map(e => e.ip)], true);
+      return;
+    }
     if (r.status === 'confirmar') {
-      if (b) { b.disabled = false; b.innerHTML = ic('bandeira') + 'Finalizar Servir'; }
-      if (await confirmar('Erro de comunicação na rede', `Não foi possível obter dados das seguintes estações:\n${r.estacoes_com_erro.join(', ')}\n\nDeseja finalizar o Servir mesmo assim (ignorando estas estações)?`)) return finalizarServir(true);
+      voltaBotao();
+      if (await confirmar('Erro de comunicação na rede', `Não foi possível obter dados das seguintes estações:\n${r.estacoes_com_erro.join(', ')}\n\nPode ter alguém descarregando nelas. Deseja finalizar o Servir mesmo assim (ignorando estas estações)?`)) return finalizarServir(true, desbloqueados, true);
       return;
     }
     await alerta('Servir finalizado', 'Todos os dados foram enviados para o webhook.'); S.entrou = false; S.wiz = null; irInicio();
-  } catch (e) { if (b) { b.disabled = false; b.innerHTML = ic('bandeira') + 'Finalizar Servir'; } alertaErro('Erro ao finalizar', 'Não foi possível enviar os dados ao webhook:\n' + e.message); }
+  } catch (e) { voltaBotao(); alertaErro('Erro ao finalizar', 'Não foi possível finalizar o Servir:\n' + e.message); }
+}
+function avisoBloqueado(r) {
+  const fase = { copiando: 'copiando as fotos', concluido: 'revisando ou enviando ao Drive' };
+  const linhas = r.estacoes.map(e => `<div class="item"><span class="t"><b>${esc(e.nome)}</b>${e.papel === 'lider' ? ' (este PC)' : ''}<br><span class="mut mini">${e.voluntario ? esc(e.voluntario) + ' · ' : ''}${fase[e.fase] || 'descarregando'}${e.fase === 'copiando' && e.total ? ` (${fmtNum(e.feitos)} de ${fmtNum(e.total)})` : ''} · há ${Math.max(1, Math.round((e.segundos || 0) / 60))} min</span></span></div>`).join('');
+  const dica = r.pode_desbloquear ? 'Quando todos terminarem, dá para finalizar normalmente. Se alguém foi embora e deixou a tela aberta, você pode desbloquear.'
+    : 'Tem fotos sendo copiadas agora. Espere a cópia terminar para finalizar.';
+  return modal(`<h2>Ainda tem gente descarregando</h2>${linhas}<p class="mut">${dica}</p>`,
+    [{ t: 'Esperar', v: null, c: 'cinza' }, ...(r.pode_desbloquear ? [{ t: 'Desbloquear', v: 'desbloquear', c: 'verm' }] : []), { t: 'Verificar de novo', v: 'verificar' }]);
 }
 
 // ---------- zoom da tela de selecao ----------
