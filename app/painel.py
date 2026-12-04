@@ -72,9 +72,14 @@ def resumo_descarregamentos():
 
 def atividade_local():
     """O que esta estacao responde em /atividade."""
-    a = {k: v for k, v in E.atividade.items() if k != "inicio_ts"}
+    atv = E.atividade
+    if E.transfer.get("estado") == "rodando" and atv.get("estado") != "ocupado":
+        # voltou ao Início no meio da copia: as fotos continuam sendo copiadas, entao o PC nao esta livre
+        atv = {"estado": "ocupado", "fase": "copiando", "inicio_ts": E.transfer.get("inicio_ts", time.time()),
+               "voluntario": (E.transfer.get("resumo") or {}).get("fotografo")}
+    a = {k: v for k, v in atv.items() if k != "inicio_ts"}
     if a.get("estado") == "ocupado":
-        a["segundos"] = round(time.time() - E.atividade.get("inicio_ts", time.time()), 1)
+        a["segundos"] = round(time.time() - atv.get("inicio_ts", time.time()), 1)
         if a.get("fase") == "copiando":
             a["feitos"], a["total"] = E.transfer.get("feitos", 0), E.transfer.get("total", 0)
     return {"nome": platform.node() or "Estação", "versao": VERSAO, "servir_id": (E.active_servir or {}).get("id"),
@@ -176,6 +181,15 @@ def _consultar_auxiliar(ip, info):
     return est
 
 
+def consultar_auxiliares():
+    """Pergunta a todos os auxiliares registrados, ao mesmo tempo, o que estao fazendo agora (sem cache)."""
+    aux = list(E.auxiliar_stations.items())
+    if not aux:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(aux))) as ex:
+        return list(ex.map(lambda x: _consultar_auxiliar(*x), aux))
+
+
 ID_PASTA_DRIVE = re.compile(r"[A-Za-z0-9_-]{10,}")
 
 
@@ -205,10 +219,7 @@ def _montar():
                  "versao": VERSAO,
                  "atividade": local["atividade"], "descarregados": local["descarregados"],
                  "uploads": local["uploads"]}]
-    aux = list(E.auxiliar_stations.items())
-    if aux:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(aux))) as ex:
-            estacoes += list(ex.map(lambda x: _consultar_auxiliar(*x), aux))
+    estacoes += consultar_auxiliares()
 
     agora, vols, uploads = [], {}, []
     for est in estacoes:

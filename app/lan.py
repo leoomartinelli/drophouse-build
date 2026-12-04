@@ -205,11 +205,41 @@ def coletar_stats_auxiliares():
     return ok, erros
 
 
-def finalizar_servir(ignorar_erros=False):
+def estacoes_descarregando():
+    """(ocupadas, sem_status): PCs que impedem o Finalizar e nomes dos auxiliares que nao disseram se estao livres.
+    Do proprio lider so conta a copia em andamento: quem clica em Finalizar pode estar na tela de descarregar."""
+    ocupadas, sem_status = [], []
+
+    def juntar(est, papel):
+        a = est["atividade"]
+        ocupadas.append({"ip": est.get("ip"), "nome": est["nome"], "papel": papel, "voluntario": a.get("voluntario"),
+                         "fase": a.get("fase"), "feitos": a.get("feitos"), "total": a.get("total"),
+                         "segundos": a.get("segundos", 0)})
+    if E.transfer.get("estado") == "rodando":
+        juntar(painel.atividade_local(), "lider")
+    for est in painel.consultar_auxiliares():
+        if not est["atividade"]:
+            sem_status.append(est["nome"])
+        elif est["atividade"].get("estado") == "ocupado":
+            juntar(est, "auxiliar")
+    return ocupadas, sem_status
+
+
+def finalizar_servir(ignorar_erros=False, desbloqueados=()):
+    """So o lider finaliza, e so com os outros PCs livres. 'desbloqueados': IPs dos auxiliares que o lider liberou na
+    mao (ex.: o voluntario foi embora e deixou a tela aberta). Copia em andamento nunca e desbloqueada."""
+    if E.network_mode != "lider":
+        raise PermissionError("Só o PC Líder pode finalizar o Servir.")
     servir = E.active_servir
     if not servir:
         raise RuntimeError("Nenhum dia de Servir ativo para finalizar.")
+    ocupadas, sem_status = estacoes_descarregando()
+    ocupadas = [o for o in ocupadas if o["fase"] == "copiando" or o["ip"] not in desbloqueados]
+    if ocupadas:
+        return {"status": "bloqueado", "estacoes": ocupadas,
+                "pode_desbloquear": all(o["fase"] != "copiando" for o in ocupadas)}
     aux, erros = coletar_stats_auxiliares()
+    erros += [n for n in sem_status if n not in erros]
     if erros and not ignorar_erros:
         return {"status": "confirmar", "estacoes_com_erro": erros}
     categorias = stats.mesclar_estatisticas(stats.obter_estatisticas_locais(), aux)
@@ -223,11 +253,10 @@ def finalizar_servir(ignorar_erros=False):
     r = requests.post(core.WEBHOOK_URL, json=payload, headers={"Content-Type": "application/json"}, timeout=30)
     if r.status_code not in (200, 201):
         raise RuntimeError(f"Código de status do webhook: {r.status_code}")
-    if E.network_mode == "lider":
-        for ip, info in list(E.auxiliar_stations.items()):
-            try:
-                requests.post(f"http://{ip}:{info['port']}/finalize", timeout=2.0)
-            except Exception:
-                pass
+    for ip, info in list(E.auxiliar_stations.items()):
+        try:
+            requests.post(f"http://{ip}:{info['port']}/finalize", timeout=2.0)
+        except Exception:
+            pass
     core.ativar_servir(None)
     return {"status": "ok"}

@@ -270,7 +270,10 @@ def modo_avulso():
 @app.post("/api/servir/finalizar")
 def finalizar_servir(dados: dict = Body(default={})):
     try:
-        return lan.finalizar_servir(ignorar_erros=bool(dados.get("ignorar_erros")))
+        return lan.finalizar_servir(ignorar_erros=bool(dados.get("ignorar_erros")),
+                                    desbloqueados=dados.get("desbloqueados") or [])
+    except PermissionError as e:
+        erro(str(e), 403)
     except Exception as e:
         erro(str(e), 502)
 
